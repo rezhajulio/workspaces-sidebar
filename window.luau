@@ -520,8 +520,13 @@ tern.command({
 				end
 			end
 			local next_c = view_mod.next_tab_color(cur_color)
-			cx.layout:color_tab(tab_id, next_c)
-			tern.kv.set("tab_color_" .. tab_id, next_c)
+			-- Tern 0.9.40 raises on an unknown tab; it may close between the draw and the action.
+			local ok = pcall(function()
+				cx.layout:color_tab(tab_id, next_c)
+			end)
+			if ok then
+				tern.kv.set("tab_color_" .. tab_id, next_c)
+			end
 			cx:toast("info", "Tab color: " .. (next_c or "none"))
 			last_fp = nil
 			refresh(cx)
@@ -1049,8 +1054,13 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 			end
 		end
 		local next_c = view_mod.next_tab_color(cur_c)
-		cx.layout:color_tab(n, next_c)
-		tern.kv.set("tab_color_" .. n, next_c)
+		-- Tern 0.9.40 raises on an unknown tab; it may close between the draw and the click.
+		local ok = pcall(function()
+			cx.layout:color_tab(n, next_c)
+		end)
+		if ok then
+			tern.kv.set("tab_color_" .. n, next_c)
+		end
 	elseif kind == "tab_up" and n then
 		for _, t in cx.session:tabs() do
 			if t.id == n and t.position > 1 then

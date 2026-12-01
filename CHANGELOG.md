@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.2.1] - 2026-12-01
+
+### Bug Fixes
+- **tabs**: tolerate Tern 0.9.40 raising from `cx.layout:color_tab` on an unknown tab, so a tab that closes between a draw and a click no longer breaks the color cycling action
+
 ## [0.2.0] - 2026-11-26
 
 ### Features
