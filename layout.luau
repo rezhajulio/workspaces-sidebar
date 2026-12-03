@@ -107,6 +107,10 @@ function layout_mod.set_known_ratio(tab_id: number, ratio: number)
 		tab_known_ratios[tab_id] = ratio
 	end
 end
+-- A closed tab's ratio memory serves nothing; drop it so the table follows live tabs.
+function layout_mod.forget_tab(tab_id: number)
+	tab_known_ratios[tab_id] = nil
+end
 
 -- True if pane is in the tab's left rail (root[1]), either alone or stacked with other blocks
 function layout_mod.is_in_left_rail(tree: TabTree?, pane: number): boolean

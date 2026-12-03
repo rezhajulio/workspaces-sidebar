@@ -52,8 +52,6 @@ function view_mod.fingerprint(cx: WindowCx): string
 	table.insert(parts, "ntabs:" .. #tabs)
 
 	local tab_flags = model.collect_tab_flags(cx)
-	local filt = tern.kv.get("tab_filter") or "all"
-	table.insert(parts, "filter:" .. filt)
 
 	for _, s in cx.sessions:list() do
 		local collapsed = model.is_session_collapsed(s.id, s.current)

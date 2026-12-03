@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.2.2] - 2026-12-03
+
+### Bug Fixes
+- **layout**: never mark a background tab settled after a `snap_to_target` that could not resize it; the stale `known_ratio` used to read as a user drag on the next focus and revert the saved sidebar width
+- **layout**: read the sync target inside the deferred timer so a second divider drag within one frame is not dropped
+- **layout**: ignore `focus` ratio writes while a programmatic sync runs, and re-read the split tree after `layout:move` instead of trusting the pre-move snapshot
+- **refs**: guard `canvas:set` and `layout:close` against panes that closed mid-pass so one dead pane no longer abandons the rest of the refresh
+- **state**: drop `tab_color_<id>`, open-time, ratio memory and `pane_fp` entries when a tab or pane closes
+- **attention**: rotate the attention jump past the current tab (skipping the focused pane on the first pass) so pressing it again reaches the next waiting block
+- **tabs**: only toast a color change when `color_tab` succeeded
+- **perf**: remove the dead `tab_filter` key from the redraw fingerprint
+
 ## [0.2.1] - 2026-12-01
 
 ### Bug Fixes

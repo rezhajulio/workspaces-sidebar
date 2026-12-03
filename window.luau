@@ -60,16 +60,25 @@ local function refresh(cx: WindowCx)
 
 	-- Update active pane immediately if stale
 	if active_pane and pane_fp[active_pane] ~= fp then
-		cx.canvas:set(active_pane, { view = last_view })
-		pane_fp[active_pane] = fp
+		-- A pane can close between `mine` and here; a raise would abandon the rest of the pass.
+		local ok = pcall(function()
+			cx.canvas:set(active_pane, { view = last_view })
+		end)
+		if ok then
+			pane_fp[active_pane] = fp
+		else
+			pane_fp[active_pane] = nil
+		end
 	end
 
 	-- Update at most 2 stale background panes per cycle to stay well under budget
 	local bg_updated = 0
 	for _, p in panes do
 		if p ~= active_pane and pane_fp[p] ~= fp then
-			cx.canvas:set(p, { view = last_view })
-			pane_fp[p] = fp
+			local ok = pcall(function()
+				cx.canvas:set(p, { view = last_view })
+			end)
+			pane_fp[p] = if ok then fp else nil
 			bg_updated += 1
 			if bg_updated >= 2 then
 				break
@@ -202,6 +211,8 @@ function ensure_pinned(cx: WindowCx)
 					if target then
 						cx.layout:move(pane, target, "left", { focus = false })
 						model.invalidate()
+						-- The move rebuilds the split tree: read the fresh ratio, not the old one.
+						l = cx.session:layout(active_tab) or l
 					end
 				end
 				local cur_r = l.root.ratio
@@ -245,9 +256,15 @@ local function sync_ratio_across_tabs(cx: WindowCx, target: number, skip_tab: nu
 				local l = cx.session:layout(t.id)
 				if l and l.root and l.root.ratio and layout_mod.is_in_left_rail(l.root, pane) then
 					if math.abs(l.root.ratio - target) > 0.015 then
-						-- Record before snapping so focus/ensure_pinned read it as settled, not a drag.
-						layout_mod.set_known_ratio(t.id, target)
 						snap_to_target(cx, pane, t.id, target)
+						-- Only claim the tab is settled when its divider really moved: on a
+						-- background tab `layout:resize` is a no-op, and a stale `known_ratio`
+						-- would read as a user drag on the next focus and revert `sidebar_ratio`.
+						local after = cx.session:layout(t.id)
+						if after and after.root and after.root.ratio
+							and math.abs(after.root.ratio - target) <= 0.015 then
+							layout_mod.set_known_ratio(t.id, after.root.ratio)
+						end
 						moved += 1
 						if moved >= 3 then
 							break
@@ -264,11 +281,13 @@ local function schedule_ratio_sync(cx: WindowCx)
 		return
 	end
 	ratio_sync_scheduled = true
-	local target = ratio_sync_target
-	local skip = ratio_sync_skip
 	-- Defer one frame: Tern finishes its own layout pass before we resize other tabs.
+	-- Read the target inside the timer: a second drag within 16 ms replaces it, and the
+	-- scheduled pass must use the newest width, not the one captured here.
 	tern.timer(16, function(live: WindowCx?)
 		ratio_sync_scheduled = false
+		local target = ratio_sync_target
+		local skip = ratio_sync_skip
 		if live and target then
 			pcall(sync_ratio_across_tabs, live, target, skip)
 		end
@@ -424,7 +443,8 @@ local function step(cx: WindowCx, d: number)
 	end
 end
 
--- Attention jump across all sessions
+-- Attention jump across all sessions. Rotates past the tab you are already on, so pressing
+-- the binding again moves to the next tab that needs you instead of re-landing on this one.
 local function find_attention_tab(cx: WindowCx): (number?, number?)
 	local agent_map: { [number]: string } = {}
 	local ok_ag, agents = pcall(function() return cx.agents:list() end)
@@ -436,23 +456,49 @@ local function find_attention_tab(cx: WindowCx): (number?, number?)
 		end
 	end
 
-	for _, t in cx.session:tabs() do
+	local tabs = cx.session:tabs()
+	local n = #tabs
+	if n == 0 then
+		return nil, nil
+	end
+	local focused = cx.session:focused()
+	local cur_tab = if focused then cx.session:tab_of(focused) else nil
+	local start = 1
+	for i, t in tabs do
+		if t.id == cur_tab then
+			start = i % n + 1
+			break
+		end
+	end
+
+	local function scan_tab(t: TabInfo, skip_pane: number?): number?
 		local l = cx.session:layout(t.id)
-		if l and l.root then
-			local function scan(tree: any): number?
-				if not tree then return nil end
-				if tree.pane then
-					local pinfo = cx.session:pane(tree.pane)
-					if pinfo and not model.is_mine(cx, tree.pane) then
-						local ag_state = agent_map[tree.pane]
-						if ag_state == "waiting_input" or pinfo.alert or (pinfo.last and pinfo.last.status ~= 0) then
-							return tree.pane
-						end
+		if not l or not l.root then
+			return nil
+		end
+		local function scan(tree: any): number?
+			if not tree then return nil end
+			if tree.pane and tree.pane ~= skip_pane then
+				local pinfo = cx.session:pane(tree.pane)
+				if pinfo and not model.is_mine(cx, tree.pane) then
+					local ag_state = agent_map[tree.pane]
+					if ag_state == "waiting_input" or pinfo.alert or (pinfo.last and pinfo.last.status ~= 0) then
+						return tree.pane
 					end
 				end
-				return scan(tree[1]) or scan(tree[2])
 			end
-			local target = scan(l.root)
+			return scan(tree[1]) or scan(tree[2])
+		end
+		return scan(l.root)
+	end
+
+	-- First pass skips the pane you are focused on; the second admits it, so the command
+	-- never claims "all clear" while the block in front of you is the one asking.
+	for pass = 1, 2 do
+		local skip = if pass == 1 then focused else nil
+		for k = 0, n - 1 do
+			local t = tabs[(start - 1 + k) % n + 1]
+			local target = scan_tab(t, skip)
 			if target then
 				return t.id, target
 			end
@@ -471,7 +517,9 @@ tern.command({
 		if tern.kv.get("pinned") ~= false or #panes > 0 then
 			tern.kv.set("pinned", false)
 			for _, p in panes do
-				cx.layout:close(p)
+				pcall(function()
+					cx.layout:close(p)
+				end)
 			end
 			model.invalidate()
 		else
@@ -526,8 +574,8 @@ tern.command({
 			end)
 			if ok then
 				tern.kv.set("tab_color_" .. tab_id, next_c)
+				cx:toast("info", "Tab color: " .. (next_c or "none"))
 			end
-			cx:toast("info", "Tab color: " .. (next_c or "none"))
 			last_fp = nil
 			refresh(cx)
 		end
@@ -1213,7 +1261,8 @@ tern.on("window_start", function(cx: WindowCx)
 	pcall(update_widget, cx)
 end)
 
-tern.on("pane_closed", function(_ev: PaneEvent, cx: WindowCx)
+tern.on("pane_closed", function(ev: PaneEvent, cx: WindowCx)
+	pane_fp[ev.pane] = nil
 	pcall(model.auto_close_empty_tabs, cx)
 	last_fp = nil
 	model.invalidate()
@@ -1227,7 +1276,11 @@ tern.on("tab_created", function(_ev: TabEvent, cx: WindowCx)
 	pcall(refresh, cx)
 end)
 
-tern.on("tab_closed", function(_ev: TabEvent, cx: WindowCx)
+tern.on("tab_closed", function(ev: TabEvent, cx: WindowCx)
+	-- Drop per-tab state so closed ids stop accumulating in kv and these tables.
+	tern.kv.set("tab_color_" .. ev.tab, nil)
+	tab_opening_times[ev.tab] = nil
+	layout_mod.forget_tab(ev.tab)
 	last_fp = nil
 	model.invalidate()
 	pcall(ensure_pinned, cx)
@@ -1236,7 +1289,7 @@ end)
 
 tern.on("focus", function(ev: any, cx: WindowCx)
 	local tab_id = ev and ev.tab
-	if tab_id then
+	if tab_id and not syncing_ratios then
 		local l = cx.session:layout(tab_id)
 		local has_sb, sb_pane = model.tab_has_sidebar(cx, tab_id)
 		if l and l.root and l.root.ratio and has_sb and sb_pane then
