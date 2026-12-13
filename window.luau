@@ -119,11 +119,21 @@ local function open(cx: WindowCx, tab_id: number, focus: boolean)
 	pcall(function()
 		local focused = cx.session:focused()
 		local active_tab = if focused then cx.session:tab_of(focused) else nil
-		-- Split target: the tab's own terminal; else the focused pane when this is the active tab.
-		local split_target = layout_mod.find_tab_terminal(cx, model.is_mine, tab_id)
+		-- Split target: leftmost terminal in the tab so the sidebar lands on the outer left edge.
+		local split_target = layout_mod.find_leftmost_terminal(cx, model.is_mine, tab_id)
 			or (if active_tab == tab_id then focused else nil)
 		local dir: Dir? = if split_target then "left" else nil
 		local want = layout_mod.target_ratio()
+		local want_split = want
+		if split_target then
+			local l_before = cx.session:layout(tab_id)
+			if l_before and l_before.root then
+				local target_share = layout_mod.pane_width_share(l_before.root, split_target)
+				if target_share and target_share > 0.05 then
+					want_split = math.min(0.85, math.max(0.05, want / target_share))
+				end
+			end
+		end
 		-- Native placement (0.9.8): opens left of target at the saved width, no move/resize hops.
 		local pane, _err = cx.canvas:open({
 			title = TITLE,
@@ -133,7 +143,7 @@ local function open(cx: WindowCx, tab_id: number, focus: boolean)
 			focus = focus,
 			target = split_target,
 			dir = dir,
-			ratio = if split_target then want else nil,
+			ratio = if split_target then want_split else nil,
 		})
 		if not pane then
 			return
@@ -142,16 +152,18 @@ local function open(cx: WindowCx, tab_id: number, focus: boolean)
 
 		local l = cx.session:layout(tab_id)
 		local root = if l then l.root else nil
-		local placed = split_target ~= nil and root ~= nil and layout_mod.is_in_left_rail(root, pane)
-		if placed and root then
-			-- Record the opened ratio so focus/ensure_pinned don't read it as a user drag;
+		local cur: number?, on_left: boolean = nil, false
+		if root then
+			cur, on_left = layout_mod.pane_width_share(root, pane)
+		end
+		local placed = split_target ~= nil and root ~= nil and on_left
+		if placed and root and cur then
+			-- Record opened shape and ratio so focus/ensure_pinned don't read it as a user drag;
 			-- snap only if Tern clamped it away from the saved width.
-			local cur = root.ratio
-			if cur then
-				layout_mod.set_known_ratio(tab_id, cur)
-				if math.abs(cur - want) > 0.015 then
-					snap_to_target(cx, pane, tab_id, want)
-				end
+			layout_mod.set_known_shape(tab_id, layout_mod.tree_signature(root))
+			layout_mod.set_known_ratio(tab_id, cur)
+			if math.abs(cur - want) > 0.015 then
+				snap_to_target(cx, pane, tab_id, want)
 			end
 		elseif split_target and active_tab == tab_id then
 			cx.layout:move(pane, split_target, "left", { focus = false })
@@ -195,27 +207,37 @@ function ensure_pinned(cx: WindowCx)
 			open(cx, active_tab, false)
 		elseif pane then
 			local l = cx.session:layout(active_tab)
-			if l and l.root and l.root.ratio then
-				-- Reposition sidebar to left if not already in the left rail
-				if not layout_mod.is_in_left_rail(l.root, pane) then
-					local target = layout_mod.find_tab_terminal(cx, model.is_mine, active_tab)
+			if l and l.root and l.root.split then
+				local cur_r, on_left = layout_mod.pane_width_share(l.root, pane)
+				-- Reposition sidebar to left if not already on the far-left edge
+				if not on_left then
+					local target = layout_mod.find_leftmost_terminal(cx, model.is_mine, active_tab)
 					if target then
 						cx.layout:move(pane, target, "left", { focus = false })
 						model.invalidate()
+						l = cx.session:layout(active_tab)
+						if l and l.root then
+							cur_r, on_left = layout_mod.pane_width_share(l.root, pane)
+						end
 					end
 				end
-				local cur_r = l.root.ratio
-				local prev_known = layout_mod.known_ratio(active_tab)
-				if prev_known and math.abs(cur_r - prev_known) > 0.015 then
-					-- Fallback drag detection for hosts without `canvas_resized`.
-					local recorded = layout_mod.record_ratio(cur_r)
-					if recorded then
-						tr = recorded
+				if l and l.root and l.root.split and cur_r and on_left then
+					local cur_shape = layout_mod.tree_signature(l.root)
+					local prev_shape = layout_mod.known_shape(active_tab)
+					local prev_known = layout_mod.known_ratio(active_tab)
+					-- Only treat a ratio shift as a user drag when the tab's split topology did not change.
+					if prev_shape == cur_shape and prev_known and math.abs(cur_r - prev_known) > 0.015 then
+						local recorded = layout_mod.record_ratio(cur_r)
+						if recorded then
+							tr = recorded
+							layout_mod.clear_snap_blocked(active_tab)
+						end
 					end
-				end
-				layout_mod.set_known_ratio(active_tab, cur_r)
-				if math.abs(cur_r - tr) > 0.015 then
-					snap_to_target(cx, pane, active_tab, tr)
+					layout_mod.set_known_shape(active_tab, cur_shape)
+					layout_mod.set_known_ratio(active_tab, cur_r)
+					if math.abs(cur_r - tr) > 0.015 and not layout_mod.is_snap_blocked(active_tab, cur_shape, tr) then
+						snap_to_target(cx, pane, active_tab, tr)
+					end
 				end
 			end
 		end
@@ -243,9 +265,11 @@ local function sync_ratio_across_tabs(cx: WindowCx, target: number, skip_tab: nu
 			local has, pane = model.tab_has_sidebar(cx, t.id)
 			if has and pane then
 				local l = cx.session:layout(t.id)
-				if l and l.root and l.root.ratio and layout_mod.is_in_left_rail(l.root, pane) then
-					if math.abs(l.root.ratio - target) > 0.015 then
+				if l and l.root and l.root.split then
+					local cur_r, on_left = layout_mod.pane_width_share(l.root, pane)
+					if cur_r and on_left and math.abs(cur_r - target) > 0.015 then
 						-- Record before snapping so focus/ensure_pinned read it as settled, not a drag.
+						layout_mod.set_known_shape(t.id, layout_mod.tree_signature(l.root))
 						layout_mod.set_known_ratio(t.id, target)
 						snap_to_target(cx, pane, t.id, target)
 						moved += 1
@@ -300,12 +324,19 @@ tern.on("canvas_resized", function(ev: CanvasResized, cx: WindowCx)
 	end
 	-- Only the left-rail share measures sidebar width; a displaced rail reports it in sizes[2].
 	local l = cx.session:layout(tab_id)
-	if not l or not l.root or not layout_mod.is_in_left_rail(l.root, pane) then
+	if not l or not l.root then
 		return
 	end
+	local cur_share, on_left = layout_mod.pane_width_share(l.root, pane)
+	if not cur_share or not on_left or not layout_mod.ratio_valid(cur_share) then
+		return
+	end
+	ratio = cur_share
 	if not layout_mod.record_ratio(ratio) then
 		return
 	end
+	layout_mod.clear_snap_blocked(tab_id)
+	layout_mod.set_known_shape(tab_id, layout_mod.tree_signature(l.root))
 	layout_mod.set_known_ratio(tab_id, ratio)
 	-- Echo of a sync we already applied: adopt the width, don't fan out again.
 	local prev_target = ratio_sync_target
@@ -1229,13 +1260,16 @@ tern.on("focus", function(ev: any, cx: WindowCx)
 	if tab_id then
 		local l = cx.session:layout(tab_id)
 		local has_sb, sb_pane = model.tab_has_sidebar(cx, tab_id)
-		if l and l.root and l.root.ratio and has_sb and sb_pane then
-			if layout_mod.is_in_left_rail(l.root, sb_pane) then
-				local cur_r = l.root.ratio
+		if l and l.root and l.root.split and has_sb and sb_pane then
+			local cur_r, on_left = layout_mod.pane_width_share(l.root, sb_pane)
+			if cur_r and on_left then
+				local cur_shape = layout_mod.tree_signature(l.root)
+				local prev_shape = layout_mod.known_shape(tab_id)
 				local prev_known = layout_mod.known_ratio(tab_id)
-				if prev_known and math.abs(cur_r - prev_known) > 0.015 then
+				if prev_shape == cur_shape and prev_known and math.abs(cur_r - prev_known) > 0.015 then
 					layout_mod.record_ratio(cur_r)
 				end
+				layout_mod.set_known_shape(tab_id, cur_shape)
 				layout_mod.set_known_ratio(tab_id, cur_r)
 			end
 		end
