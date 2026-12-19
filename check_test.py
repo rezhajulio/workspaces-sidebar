@@ -174,4 +174,13 @@ assert "move_to_new_tab(" in win_source, "missing move_to_new_tab call in window
 # A failed fold must never let the source tab's cleanup close a block that stayed behind.
 assert "foreign_left" in win_source, "source tab cleanup must check for leftover blocks"
 assert "some blocks stayed behind" in win_source, "partial move must be reported"
+# Track 3 quick wins (0.3.4)
+assert "check_notifications" in win_source and "cx:notify(" in win_source, "missing background notifications"
+assert 'tern.on("notification_action"' in win_source, "missing notification_action handler"
+assert 'cx.session:clear_alert(' in win_source, "missing clear_alert"
+assert 'id = "rename_tab"' in win_source and "name_tab(" in win_source, "missing rename tab"
+assert 'id = "switch_any"' in win_source and "group = group" in win_source, "missing fuzzy switcher"
+assert "attn_total" in win_source, "missing widget attention counts"
+assert "ws-hosts" in win_source, "missing multi-host widget row"
+assert "Parked" in view_source and "unpark" in win_source, "missing parked pane visibility"
 print("ok")

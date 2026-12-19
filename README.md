@@ -89,6 +89,9 @@ Palette commands and keyboard shortcuts:
 | `Workspaces: new` | — | Create and seed a new workspace from current directory |
 | `Workspaces: rename workspace` | — | Prompt to rename the active workspace |
 | `Workspaces: move tab to workspace...` | — | Pick a target workspace for the focused tab |
+| `Workspaces: rename active tab` | — | Name the focused tab (empty restores the default label) |
+| `Workspaces: switch to tab...` | — | Fuzzy picker across every workspace and tab, grouped by workspace |
+| `Workspaces: clear alerts` | — | Clear alert badges in the current workspace without moving focus |
 | `Workspaces: move active tab up` | — | Move the focused tab one position earlier in its workspace |
 | `Workspaces: move active tab down` | — | Move the focused tab one position later in its workspace |
 | `Workspaces: cycle active tab color` | — | Cycle through the 8 native tab colors on focused tab |
@@ -133,6 +136,8 @@ Settings are persisted across Tern restarts via `tern.kv`:
 | `sidebar_ratio` | dynamic | Divider width ratio, synced across tabs on drag |
 
 The plugin also registers a top-bar **Workspaces** widget (Tern 0.9.35+) showing the current workspace and its tab count; click it to toggle the sidebar. Its hover card lists every workspace with a tab-count meter and, with up to six workspaces, a segmented tabs row for one-click switching (Tern 0.9.61+).
+
+Background alerts and waiting agents post an OS notification via `cx.notify` when Tern is not the active app; clicking it switches to the workspace and focuses the block. Parked panes of the current workspace show in a `⏸ Parked (N)` row — click one to unpark it. With more than one attached host, workspace headers carry a host badge and the widget lists host states.
 
 ## How it works, and what it can't do
 

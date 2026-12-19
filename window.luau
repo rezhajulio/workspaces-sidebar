@@ -838,6 +838,130 @@ tern.command({
 	end,
 })
 
+-- Rename the focused tab (missing when several agent tabs share one repo directory).
+tern.command({
+	id = "rename_tab",
+	title = "Workspaces: rename active tab",
+	icon = "text",
+	run = function(cx)
+		local focused = cx.session:focused()
+		local tab_id = if focused then cx.session:tab_of(focused) else nil
+		if not tab_id then
+			return
+		end
+		local cur_name: string? = nil
+		for _, t in cx.session:tabs() do
+			if t.id == tab_id then
+				cur_name = t.name
+				break
+			end
+		end
+		cx:prompt({
+			value = cur_name or "",
+			placeholder = "Tab name (empty restores default)",
+			action = "rename",
+		}):next(function(name: string?, err: string?, ncx: WindowCx?)
+			if not ncx then
+				return false
+			end
+			if err or name == nil then
+				return false
+			end
+			local trimmed = string.match(name, "^%s*(.-)%s*$") or name
+			local ok = pcall(function()
+				ncx.layout:name_tab(tab_id, if trimmed == "" then nil else trimmed)
+			end)
+			if ok then
+				last_fp = nil
+				pcall(refresh, ncx)
+			else
+				ncx:toast("error", "Rename failed")
+			end
+			return true
+		end)
+	end,
+})
+-- Fuzzy switcher across every workspace and tab.
+tern.command({
+	id = "switch_any",
+	title = "Workspaces: switch to tab...",
+	icon = "sidebar",
+	run = function(cx)
+		local ok_s, sessions = pcall(function() return cx.sessions:list() end)
+		if not ok_s or not sessions then
+			return
+		end
+		local name_by_id: { [number]: string } = {}
+		for _, s in sessions do
+			name_by_id[s.id] = s.name
+		end
+		local focused = cx.session:focused()
+		local cur_tab = if focused then cx.session:tab_of(focused) else nil
+		local items: { PickItem } = {}
+		for _, t in cx.session:tabs() do
+			local group = name_by_id[t.session] or "Workspace"
+			local detail_parts: { string } = {}
+			if t.cwd and t.cwd ~= "" then
+				table.insert(detail_parts, format.path(t.cwd))
+			end
+			if t.session == cx.sessions:current().id then
+				table.insert(detail_parts, "current")
+			end
+			table.insert(items, {
+				label = format.tab_display_name(t, cx),
+				detail = table.concat(detail_parts, " · "),
+				group = group,
+				current = t.id == cur_tab,
+				session = t.session,
+				tab = t.id,
+				pane = t.pane,
+			})
+		end
+		if #items == 0 then
+			return
+		end
+		cx:pick({ items = items, placeholder = "Switch to tab..." }):next(function(item: PickItem?, err: string?, ncx: WindowCx?)
+			if not ncx or err or not item then
+				return
+			end
+			local session_id = item.session :: number
+			local tab_id = item.tab :: number
+			local pane = item.pane :: number
+			local cur_s = ncx.sessions:current().id
+			if session_id ~= cur_s then
+				ncx.sessions:switch(session_id)
+			end
+			local dest = layout_mod.find_tab_terminal(ncx, model.is_mine, tab_id) or pane
+			if dest then
+				ncx.layout:focus(dest)
+			end
+			last_fp = nil
+			pcall(refresh, ncx)
+		end)
+	end,
+})
+-- Clear every alert in the current workspace without moving focus.
+tern.command({
+	id = "clear_alerts",
+	title = "Workspaces: clear alerts",
+	icon = "alert",
+	run = function(cx)
+		local cleared = 0
+		for _, p in cx.session:panes() do
+			if p.alert and not model.is_mine(cx, p.pane) then
+				local ok = pcall(function() return cx.session:clear_alert(p.pane) end)
+				if ok then
+					cleared += 1
+				end
+			end
+		end
+		if cleared > 0 then
+			cx:toast("info", "Cleared " .. cleared .. (if cleared == 1 then " alert" else " alerts"))
+			last_fp = nil
+			refresh(cx)
+		end
+	end,
+})
 tern.chrome.status(function(_pane: StatusPaneInfo): { StatusSegment }?
 	return cached_status_segments
 end)
@@ -894,6 +1018,36 @@ local function update_widget(cx: WindowCx)
 	local rows: { WidgetCardRow } = {}
 	local current_name = if ok_c and cur then cur.name else ""
 	local cur_tabs = 0
+	local attn_wait, attn_alert = 0, 0
+	do
+		local ok_ag, agents = pcall(function() return cx.agents:list() end)
+		if ok_ag and agents then
+			for _, a in agents do
+				if a.state == "waiting_input" then
+					attn_wait += 1
+				end
+			end
+		end
+		local ok_p, panes = pcall(function() return cx.session:panes() end)
+		if ok_p and panes then
+			for _, p in panes do
+				if p.alert and not model.is_mine(cx, p.pane) then
+					attn_alert += 1
+				end
+			end
+		end
+	end
+	local attn_total = attn_wait + attn_alert
+	local ok_h, hosts = pcall(function() return cx.hosts:list() end)
+	local host_line = ""
+	if ok_h and hosts and #hosts > 1 then
+		local names: { string } = {}
+		for _, h in hosts do
+			table.insert(names, h.name .. (if h.state ~= "connected" then " (" .. h.state .. ")" else ""))
+		end
+		host_line = "Hosts: " .. clip(table.concat(names, ", "), 160)
+		table.insert(rows, { id = "ws-hosts", heading = true, text = host_line })
+	end
 	-- Up to six workspaces fit a segmented tabs row; more fall back to the detail list.
 	if #sessions > 1 and #sessions <= 6 then
 		local btns: { WidgetCardButton } = {}
@@ -921,7 +1075,7 @@ local function update_widget(cx: WindowCx)
 	end
 	for _, s in sessions do
 		local n = session_tab_count(s, if s.current then live else 0)
-		table.insert(parts, s.id .. ":" .. (if s.current then "1" else "0") .. ":" .. (s.locked and "L" or "U") .. ":" .. s.name .. ":" .. n)
+		table.insert(parts, s.id .. ":" .. (if s.current then "1" else "0") .. ":" .. (s.locked and "L" or "U") .. ":" .. s.name .. ":" .. n .. ":" .. attn_total .. ":" .. attn_alert)
 		if s.current then
 			if current_name == "" then
 				current_name = s.name
@@ -933,26 +1087,36 @@ local function update_widget(cx: WindowCx)
 			if not s.current then
 				actions = { { id = "switch", label = "Switch" } }
 			end
+			local row_text = clip(s.name, 160) .. " · " .. n .. (if n == 1 then " tab" else " tabs")
+			local row_tone = if s.current then "accent" else "muted"
+			if s.current and attn_total > 0 then
+				row_text ..= " · " .. attn_total .. (if attn_alert > 0 then "!" else "?")
+				row_tone = if attn_alert > 0 then "error" elseif attn_wait > 0 then "warn" else "accent"
+			end
 			table.insert(rows, {
 				id = "ws-" .. s.id,
 				label = if s.current then "▸" else nil,
-				text = clip(s.name, 160) .. " · " .. n .. (if n == 1 then " tab" else " tabs"),
-				tone = if s.current then "accent" else "muted",
+				text = row_text,
+				tone = row_tone,
 				actions = actions,
 				meter = n / max_tabs,
 			})
 		end
 	end
 
-	local fp = table.concat(parts, "|")
+	local fp = table.concat(parts, "|") .. "|" .. host_line
 	if fp == widget_fp then
 		return
 	end
 	widget_fp = fp
+	local pill = clip(current_name, 120) .. " (" .. cur_tabs .. ")"
+	if attn_total > 0 then
+		pill ..= " · " .. attn_total .. (if attn_alert > 0 then "!" else "?")
+	end
 	cached_widget = {
-		text = clip(current_name, 120) .. " (" .. cur_tabs .. ")",
+		text = pill,
 		icon = "sidebar",
-		tone = "accent",
+		tone = if attn_alert > 0 then "error" elseif attn_wait > 0 then "warn" else "accent",
 		title = "Workspace " .. clip(current_name, 120) .. " · " .. cur_tabs .. (if cur_tabs == 1 then " tab" else " tabs"),
 		command = "plugin.workspaces-sidebar.toggle",
 		card = rows,
@@ -1151,6 +1315,13 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 				break
 			end
 		end
+	elseif kind == "unpark" and n then
+		local ok_un, unparked, unpark_err = pcall(function()
+			return cx.layout:unpark(n)
+		end)
+		if not (ok_un and unparked) then
+			cx:toast("error", "Unpark failed", tostring(unpark_err or unparked))
+		end
 	elseif kind == "close_tab" and n then
 		layout_mod.close_tab(cx, n)
 	elseif kind == "new_tab" and n then
@@ -1200,6 +1371,94 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 end)
 
 
+-- Background OS notifications: post once when a pane starts waiting or alerts (cx:notify is a
+-- no-op while Tern is active), clear the notification when the state ends.
+local attn_notified: { [number]: string } = {}
+local function check_notifications(cx: WindowCx)
+	local cur_state: { [number]: string } = {}
+	local ok_ag, agents = pcall(function() return cx.agents:list() end)
+	if ok_ag and agents then
+		for _, a in agents do
+			if a.pane and a.state == "waiting_input" and not model.is_mine(cx, a.pane) then
+				cur_state[a.pane] = "waiting"
+			end
+		end
+	end
+	local ok_p, panes = pcall(function() return cx.session:panes() end)
+	if ok_p and panes then
+		for _, p in panes do
+			if p.alert and not model.is_mine(cx, p.pane) and cur_state[p.pane] ~= "waiting" then
+				cur_state[p.pane] = "alert"
+			end
+		end
+	end
+	for pane, st in cur_state do
+		if attn_notified[pane] ~= st then
+			attn_notified[pane] = st
+			local pinfo = cx.session:pane(pane)
+			local label = if pinfo and pinfo.title and pinfo.title ~= "" then pinfo.title else ("pane " .. pane)
+			local ok_n = pcall(function()
+				return cx:notify({
+					id = "ws-attn-" .. pane,
+					title = if st == "alert" then "Needs attention: " .. label else "Waiting for input: " .. label,
+					body = if st == "alert" then "A command failed or raised an alert." else "An agent is waiting for your input.",
+					pane = pane,
+				})
+			end)
+			if not ok_n then
+				attn_notified[pane] = nil
+			end
+		end
+	end
+	local gone: { number } = {}
+	for pane in attn_notified do
+		if not cur_state[pane] then
+			table.insert(gone, pane)
+		end
+	end
+	for _, pane in gone do
+		attn_notified[pane] = nil
+		pcall(function() cx:remove_notification("ws-attn-" .. pane) end)
+	end
+end
+
+-- Clicking a workspace notification: switch to its session and focus the block.
+tern.on("notification_action", function(ev: NotificationActionEvent, cx: WindowCx)
+	if ev.id and string.sub(ev.id, 1, 8) == "ws-attn-" then
+		pcall(function() cx:remove_notification(ev.id) end)
+	end
+	local pane = ev.pane
+	if not pane then
+		return
+	end
+	local ok_p, pinfo = pcall(function() return cx.session:pane(pane) end)
+	if ok_p and pinfo then
+		cx.layout:focus(pane)
+		last_fp = nil
+		refresh(cx)
+		return
+	end
+	-- The block lives in another workspace: find its session by probing each one.
+	local ok_s, sessions = pcall(function() return cx.sessions:list() end)
+	if not ok_s or not sessions then
+		return
+	end
+	local origin = cx.sessions:current().id
+	for _, s in sessions do
+		if s.id ~= origin then
+			pcall(function() cx.sessions:switch(s.id) end)
+			local ok_f, found = pcall(function() return cx.session:pane(pane) end)
+			if ok_f and found then
+				pcall(function() cx.layout:focus(pane) end)
+				last_fp = nil
+				refresh(cx)
+				return
+			end
+		end
+	end
+	pcall(function() cx.sessions:switch(origin) end)
+end)
+
 -- Single cache lifetime per poll cycle; caches invalidated on any mutation
 local poll_counter = 0
 
@@ -1221,6 +1480,7 @@ local function poll(cx: WindowCx?)
 		end
 
 		pcall(update_widget, cx)
+		pcall(check_notifications, cx)
 		pcall(refresh, cx)
 	end
 end

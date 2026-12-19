@@ -80,6 +80,26 @@ function view_mod.build(cx: WindowCx): Node
 	local focused_pane = cx.session:focused()
 	local current_tab_id = if focused_pane then cx.session:tab_of(focused_pane) else nil
 	local tab_flags = model.collect_tab_flags(cx)
+	local ok_hosts, hosts = pcall(function() return cx.hosts:list() end)
+	local host_names: { [number]: string } = {}
+	local host_count = 0
+	if ok_hosts and hosts then
+		host_count = #hosts
+		for _, h in hosts do
+			host_names[h.id] = h.name
+		end
+	end
+	local parked: { PaneInfo } = {}
+	if ok_hosts then
+		local ok_p, panes = pcall(function() return cx.session:panes() end)
+		if ok_p and panes then
+			for _, p in panes do
+				if p.parked and not model.is_mine(cx, p.pane) then
+					table.insert(parked, p)
+				end
+			end
+		end
+	end
 	local in_move_mode = (tern.kv.get("moving_tab") ~= nil)
 	local moving_tab = tern.kv.get("moving_tab")
 	local show_buttons = (tern.kv.get("action_buttons_enabled") ~= false)
@@ -117,6 +137,14 @@ function view_mod.build(cx: WindowCx): Node
 			}),
 		}
 
+		if host_count > 1 and host_names[s.host] then
+			table.insert(header_cells, tern.ui.node("badge", {
+				key = "ws_host_" .. s.id,
+				text = host_names[s.host],
+				tone = "muted",
+				actions = { click = "ws:" .. s.id },
+			}))
+		end
 		if ws_waiting > 0 then
 			table.insert(header_cells, tern.ui.node("badge", {
 				key = "ws_wait_" .. s.id,
@@ -332,6 +360,24 @@ function view_mod.build(cx: WindowCx): Node
 			strip_p.key = "tab_strip_" .. s.id
 			strip.p = strip_p
 			table.insert(items, strip)
+			if s.current and #parked > 0 then
+				local parked_cells: { Node } = {
+					tern.ui.node("text", {
+						key = "parked_txt_" .. s.id,
+						text = "⏸ Parked (" .. #parked .. ")",
+						tone = "muted",
+					}),
+				}
+				for _, p in parked do
+					table.insert(parked_cells, tern.ui.node("badge", {
+						key = "parked_" .. p.pane,
+						text = format.truncate(if p.title and p.title ~= "" then p.title else ("pane " .. p.pane), 18),
+						tone = "muted",
+						actions = { click = "unpark:" .. p.pane },
+					}))
+				end
+				table.insert(items, tern.ui.row(parked_cells))
+			end
 		end
 
 		table.insert(items, tern.ui.node("text", { key = "sp_" .. s.id, text = " " }))

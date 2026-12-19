@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.3.4] - 2026-12-20
+
+### Features
+- **notify**: background OS notifications (`cx:notify`) when a pane starts waiting for input or alerts while Tern is inactive; clicking one (`notification_action`) switches to its workspace and focuses the block; notifications clear when the state ends
+- **alerts**: `Workspaces: clear alerts` clears alert badges in the current workspace (`cx.session:clear_alert`)
+- **rename**: `Workspaces: rename active tab` via `cx:prompt` + `cx.layout:name_tab` (empty restores default)
+- **switch**: `Workspaces: switch to tab...` fuzzy picker across all workspaces/tabs, grouped, current flagged
+- **widget**: pill and current-workspace row show attention counts (`N?` waiting / `N!` alert with tone); multi-host setups list hosts and states in the card
+- **parked**: current workspace lists parked panes (`⏸ Parked (N)`) with click-to-unpark (`cx.layout:unpark`)
+- **hosts**: workspace headers show a host badge when more than one host is attached
+
 ## [0.3.3] - 2026-12-20
 
 ### Bug Fixes
