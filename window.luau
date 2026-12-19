@@ -218,7 +218,7 @@ function ensure_pinned(cx: WindowCx)
 				local cur_r = l.root.ratio
 				local prev_known = layout_mod.known_ratio(active_tab)
 				if prev_known and math.abs(cur_r - prev_known) > 0.015 then
-					-- Fallback drag detection for hosts without `canvas_resized`.
+					-- Manual divider drag detection: a ratio change since the last focus.
 					local recorded = layout_mod.record_ratio(cur_r)
 					if recorded then
 						tr = recorded
@@ -232,109 +232,6 @@ function ensure_pinned(cx: WindowCx)
 		end
 	end
 end
-
--- Tern 0.9.35 `canvas_resized`: the user released a split divider (or reset it) in a canvas
--- this plugin owns. `ev.sizes` holds one share per pane and sums to 1, so `sizes[1]` is the
--- sidebar's share whenever the rail sits on the left of the split. That share is the user's
--- intent, unlike the ratio `match_ratio` produces by snapping tabs to it.
-local ratio_sync_scheduled = false
-local ratio_sync_target: number? = nil
-local ratio_sync_skip: number? = nil
-
--- Spread a new target width to the other tabs of the current session, cap 3 tabs per pass.
--- `skip_tab` is the tab the user just dragged: Tern already sized it, so leave it alone.
-local function sync_ratio_across_tabs(cx: WindowCx, target: number, skip_tab: number?)
-	local ok, cur = pcall(function() return cx.sessions:current() end)
-	if not ok or not cur then
-		return
-	end
-	local moved = 0
-	for _, t in cx.session:tabs() do
-		if t.id ~= skip_tab and t.session == cur.id then
-			local has, pane = model.tab_has_sidebar(cx, t.id)
-			if has and pane then
-				local l = cx.session:layout(t.id)
-				if l and l.root and l.root.ratio and layout_mod.is_in_left_rail(l.root, pane) then
-					if math.abs(l.root.ratio - target) > 0.015 then
-						snap_to_target(cx, pane, t.id, target)
-						-- Only claim the tab is settled when its divider really moved: on a
-						-- background tab `layout:resize` is a no-op, and a stale `known_ratio`
-						-- would read as a user drag on the next focus and revert `sidebar_ratio`.
-						local after = cx.session:layout(t.id)
-						if after and after.root and after.root.ratio
-							and math.abs(after.root.ratio - target) <= 0.015 then
-							layout_mod.set_known_ratio(t.id, after.root.ratio)
-						end
-						moved += 1
-						if moved >= 3 then
-							break
-						end
-					end
-				end
-			end
-		end
-	end
-end
-
-local function schedule_ratio_sync(cx: WindowCx)
-	if ratio_sync_scheduled then
-		return
-	end
-	ratio_sync_scheduled = true
-	-- Defer one frame: Tern finishes its own layout pass before we resize other tabs.
-	-- Read the target inside the timer: a second drag within 16 ms replaces it, and the
-	-- scheduled pass must use the newest width, not the one captured here.
-	tern.timer(16, function(live: WindowCx?)
-		ratio_sync_scheduled = false
-		local target = ratio_sync_target
-		local skip = ratio_sync_skip
-		if live and target then
-			pcall(sync_ratio_across_tabs, live, target, skip)
-		end
-	end)
-end
-
-tern.on("canvas_resized", function(ev: CanvasResized, cx: WindowCx)
-	if ev.owner ~= tern.plugin.id then
-		return
-	end
-	if syncing_ratios then
-		return
-	end
-	local sizes = ev.sizes
-	if #sizes < 1 then
-		return
-	end
-	local ratio = ev.sizes[1]
-	if not layout_mod.ratio_valid(ratio) then
-		return
-	end
-	local pane = ev.pane
-	if not model.is_mine(cx, pane) then
-		return
-	end
-	local tab_id = cx.session:tab_of(pane)
-	if not tab_id then
-		return
-	end
-	-- Only the left-rail share measures sidebar width; a displaced rail reports it in sizes[2].
-	local l = cx.session:layout(tab_id)
-	if not l or not l.root or not layout_mod.is_in_left_rail(l.root, pane) then
-		return
-	end
-	if not layout_mod.record_ratio(ratio) then
-		return
-	end
-	layout_mod.set_known_ratio(tab_id, ratio)
-	-- Echo of a sync we already applied: adopt the width, don't fan out again.
-	local prev_target = ratio_sync_target
-	if prev_target and math.abs(prev_target - ratio) <= 0.015 then
-		return
-	end
-	ratio_sync_target = ratio
-	ratio_sync_skip = tab_id
-	schedule_ratio_sync(cx)
-end)
 
 -- Context inheritance helpers
 local function current_context(cx: WindowCx): (string, string)
@@ -449,6 +346,7 @@ local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: num
 	end
 
 	-- Close the leftover source tab only when nothing but our rail(s) remain in it.
+	model.invalidate()
 	local after = cx.session:layout(tab_id)
 	local foreign_left = false
 	if after and after.root then
@@ -468,10 +366,15 @@ local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: num
 		end
 	end
 
-	restore_session()
 	if foreign_left then
+		-- Keep the user on the session they were viewing (the source, when it was current)
+		-- so the block that stayed behind stays visible.
+		pcall(function()
+			cx.sessions:switch(cur.id)
+		end)
 		return false, "some blocks stayed behind"
 	end
+	restore_session()
 	return true
 end
 local function pick_move_target(cx: WindowCx, tab_id: number)
@@ -510,7 +413,10 @@ local function pick_move_target(cx: WindowCx, tab_id: number)
 		end
 		if not item then return end
 		model.invalidate()
-		pcall(move_tab_to_session, ncx, tab_id, item.session :: number)
+		local moved, mferr = move_tab_to_session(ncx, tab_id, item.session :: number)
+		if not moved and mferr then
+			ncx:toast("error", "Move failed", mferr)
+		end
 		last_fp = nil
 		pcall(refresh, ncx)
 	end)
@@ -699,7 +605,7 @@ tern.command({
 	icon = "text",
 	run = function(cx)
 		local cur = tern.kv.get("color_labels_enabled")
-		local next_val = if cur == false then true else false
+		local next_val = not (cur == true)
 		tern.kv.set("color_labels_enabled", next_val)
 		cx:toast("info", "Color tag labels: " .. (if next_val then "ON" else "OFF"))
 		last_fp = nil
@@ -1128,7 +1034,6 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 	-- Action names may carry a payload after `=` (drag/drop), which the host may or may not split.
 	local act_raw = ev.act or ""
 	local act_name = string.match(act_raw, "^([^=]*)") or act_raw
-	local act_payload = string.match(act_raw, "=(.*)$") or ""
 	local kind, id = string.match(act_name, "^([%a_]+):?(%d*)$")
 	local n = tonumber(id)
 
@@ -1175,10 +1080,17 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 	end
 
 	if kind == "ws" and n then
-		for _, s in cx.sessions:list() do
-			if s.id == n then
-				cx.sessions:switch(n)
-				break
+		local cur_s = cx.sessions:current().id
+		if n == cur_s then
+			-- Clicking the current workspace header folds/unfolds it; other headers switch.
+			local collapsed = model.is_session_collapsed(n, true)
+			tern.kv.set("fold_" .. n, not collapsed)
+		else
+			for _, s in cx.sessions:list() do
+				if s.id == n then
+					cx.sessions:switch(n)
+					break
+				end
 			end
 		end
 	elseif kind == "fold" and n then
@@ -1216,20 +1128,6 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 		end)
 		if ok then
 			tern.kv.set("tab_color_" .. n, next_c)
-		end
-	elseif kind == "tab_up" and n then
-		for _, t in cx.session:tabs() do
-			if t.id == n and t.position > 1 then
-				cx.layout:order_tab(n, t.position - 1)
-				break
-			end
-		end
-	elseif kind == "tab_down" and n then
-		for _, t in cx.session:tabs() do
-			if t.id == n then
-				cx.layout:order_tab(n, t.position + 1)
-				break
-			end
 		end
 	elseif kind == "move" and n then
 		-- Enter move mode for this tab
@@ -1278,12 +1176,13 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 
 		if target_tab then
 			local cur_s = cx.sessions:current().id
+			-- Restore the source tab's terminal before leaving, so the old tab is not left
+			-- focused on its sidebar canvas after a cross-workspace jump.
+			if cur_term then
+				cx.layout:focus(cur_term)
+			end
 			if target_tab.session ~= cur_s then
 				cx.sessions:switch(target_tab.session)
-			else
-				if cur_term then
-					cx.layout:focus(cur_term)
-				end
 			end
 			local dest_term = layout_mod.find_tab_terminal(cx, model.is_mine, n) or target_tab.pane
 			if dest_term then

@@ -85,20 +85,43 @@ function format.path(p: string?): string
 	return format.smart(p)
 end
 
--- Tab row label: explicit name > file/doc title > extension heuristics > formatted cwd
+-- Native non-shell block kinds: label comes from the block's title/path/url, not the cwd.
+local NATIVE_NONSHELL: { [string]: boolean } = {
+	file = true,
+	browser = true,
+	git = true,
+	database = true,
+	notebook = true,
+	board = true,
+	canvas = true,
+	procs = true,
+	screen = true,
+	profile = true,
+	carly = true,
+	workplane = true,
+	plugin = true,
+}
+
+-- Tab row label: explicit name > native block title/path/url > extension heuristics > formatted cwd
 function format.tab_display_name(t: TabInfo, cx: WindowCx): string
 	if t.name and t.name ~= "" then
 		return t.name
 	end
 	local pinfo = cx.session:pane(t.pane)
-	-- Non-shell tabs (file, markdown doc, browser, git): prioritize file/document title
-	if pinfo and (pinfo.kind == "file" or pinfo.kind == "docs" or pinfo.kind == "browser" or pinfo.kind == "git") then
+	if pinfo and pinfo.kind and NATIVE_NONSHELL[pinfo.kind] then
 		if t.title and t.title ~= "" then
 			return format.truncate(t.title, 22)
 		end
-		if pinfo.file and pinfo.file ~= "" then
-			return format.truncate(format.smart(pinfo.file), 22)
+		if pinfo.title and pinfo.title ~= "" then
+			return format.truncate(pinfo.title, 22)
 		end
+		if pinfo.kind == "browser" and pinfo.url and pinfo.url ~= "" then
+			return format.truncate(pinfo.url, 22)
+		end
+		if pinfo.path and pinfo.path ~= "" then
+			return format.truncate(format.smart(pinfo.path), 22)
+		end
+		return pinfo.kind
 	end
 	-- Tab title has filename extension (e.g. TODO.md, config.toml)
 	if t.title and string.find(t.title, "%.%w+$") and t.title ~= t.cwd then

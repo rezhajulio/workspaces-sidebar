@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.3.3] - 2026-12-20
+
+### Bug Fixes
+- **fold**: clicking the current workspace header now folds/unfolds it; expanded workspaces could not be collapsed before because `fold:<id>` existed only on the collapsed tab-count badge
+- **labels**: `Workspaces: toggle color tag labels` and the `color_labels_enabled` default are now `false` as documented; toggling on starts ON
+- **headers**: aggregate alert badge (`!`, error tone) now counts `alert` flags next to busy/waiting badges
+- **format**: non-shell tabs dispatch on the real `PaneKind` set and read `pinfo.path`/`pinfo.url`/`pinfo.title`; removed nonexistent `pinfo.file` and `kind == "docs"`
+- **keys**: tab row `p.key` is `tab_row_<id>` and the inner text key `tab_txt_<id>` (was both `tab_<id>`)
+- **move**: palette picker surfaces move failures/partial moves as toasts; a partial move keeps the user on the source session; `model.invalidate()` runs before the leftover-block scan
+- **focus**: cross-workspace tab click restores the source tab's terminal before switching, so the old tab is not left focused on its sidebar
+- **cleanup**: removed the mismatched `canvas_resized` listener (it covers internal `tern.ui.split` dividers, not the tab tree) and dead ratio-sync helpers, `motion_key`, the `shown_tabs` copy, `act_payload`, and unused `tab_up`/`tab_down` handlers
+
 ## [0.3.2] - 2026-12-20
 
 ### Bug Fixes

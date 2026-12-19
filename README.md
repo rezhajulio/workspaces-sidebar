@@ -35,7 +35,7 @@ The status line shows the current workspace name. Click it to toggle the sidebar
 
 ### Keeping it tidy
 
-Each workspace folds with its chevron. A collapsed workspace shows its tab count.
+Each workspace folds with its chevron; clicking the current workspace header also folds or unfolds it. A collapsed workspace shows its tab count.
 
 Tabs can carry color tags. Click the color badge to cycle through Tern's native tab colors: blue, green, yellow, orange, red, purple, teal, pink. Tags persist across restarts.
 
@@ -102,9 +102,10 @@ Mouse actions on the sidebar:
 
 | Action | Target / Gesture |
 | --- | --- |
-| Switch workspace | Click workspace name |
+| Switch workspace | Click another workspace name |
+| Fold / unfold current workspace | Click the current workspace header (chevron name) |
 | Jump to tab | Click tab row |
-| Fold / unfold workspace | Click chevron (▸ / ▾) |
+| Fold / unfold folded workspace | Click the tab-count badge (or its header to switch) |
 | Rename workspace | Click `✎` icon |
 | New tab in workspace cwd | Click `+` on workspace header |
 | New workspace from current cwd | Click `+ Workspace` at bottom of rail |

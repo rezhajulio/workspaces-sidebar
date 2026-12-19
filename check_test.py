@@ -104,25 +104,28 @@ assert "tern.ui.button(" in view_source, "missing tern.ui.button in view.luau"
 assert "action_buttons_enabled" in view_source, "missing action_buttons_enabled in view.luau"
 assert 'id = "toggle_action_buttons"' in win_source, "missing toggle_action_buttons in window.luau"
 
-# Verify Tern 0.9.35 canvas_resized wiring (sidebar width follows a manual divider drag)
-assert 'tern.on("canvas_resized"' in win_source, "missing canvas_resized listener"
-assert "CanvasResized" in win_source, "missing CanvasResized payload type"
-assert "function(ev: CanvasResized, cx: WindowCx)" in win_source, "missing canvas_resized handler signature"
-resized_block = win_source[win_source.index('tern.on("canvas_resized"'):]
-resized_block = resized_block[: resized_block.index("\nend)")]
-for needle in (
-    "ev.owner ~= tern.plugin.id",
-    "ev.sizes[1]",
-    "layout_mod.ratio_valid(",
-    "layout_mod.record_ratio(",
-    "layout_mod.set_known_ratio(tab_id, ratio)",
-    "schedule_ratio_sync(",
-):
-    assert needle in resized_block, f"canvas_resized handler missing {needle}"
+# canvas_resized is for internal tern.ui.split dividers inside a canvas view, not the tab tree;
+# the plugin must not listen for it (ratio sync uses focus/ensure_pinned).
+assert 'tern.on("canvas_resized"' not in win_source, "canvas_resized listener must be removed"
+assert "ratio_sync_target" not in win_source, "dead ratio sync helpers must be removed"
 assert "snap_to_target(" in win_source, "missing programmatic snap guard"
-assert "sync_ratio_across_tabs(" in win_source, "missing cross-tab ratio sync"
 assert "syncing_ratios" in win_source, "missing own-resize guard"
-
+# Track 1 fixes (0.3.3)
+format_source = (base_dir / "format.luau").read_text()
+assert 'key = "ws_alert_"' in view_source, "header must aggregate alert badges"
+assert 'key = "tab_row_" .. t.id' in view_source and 'key = "tab_txt_" .. t.id' in view_source, "tab row/text keys must differ"
+assert 'tern.kv.get("color_labels_enabled") == true' in view_source, "color labels default must be false"
+assert "motion_key" not in view_source, "dead motion_key helper"
+assert "shown_tabs = session_tabs" in view_source, "dead shown_tabs copy"
+assert "if n == cur_s then" in win_source, "clicking current workspace header must toggle fold"
+assert "not (cur == true)" in win_source, "labels toggle default must start false"
+assert "pinfo.file" not in format_source and 'kind == "docs"' not in format_source, "nonexistent PaneInfo fields"
+assert "pinfo.path" in format_source, "non-shell path fallback missing"
+assert "local moved, mferr = move_tab_to_session(ncx" in win_source, "palette move must surface errors"
+assert "if foreign_left then" in win_source, "partial move must keep source visible"
+assert "Restore the source tab" in win_source, "cross-workspace click must restore source terminal focus"
+assert 'kind == "tab_up"' not in win_source, "dead tab_up handler"
+assert "act_payload" not in win_source, "unused act_payload"
 # layout.luau: ratio setters/getters stay separate from match_ratio's programmatic snaps
 layout_source = (base_dir / "layout.luau").read_text()
 assert "function layout_mod.ratio_valid(" in layout_source, "missing ratio_valid in layout.luau"

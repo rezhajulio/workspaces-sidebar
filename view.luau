@@ -46,7 +46,7 @@ function view_mod.fingerprint(cx: WindowCx): string
 	local tabs = cx.session:tabs()
 	table.insert(parts, "style:" .. style)
 	table.insert(parts, "tags:" .. (if tern.kv.get("color_tags_enabled") == false then "0" else "1"))
-	table.insert(parts, "labels:" .. (if tern.kv.get("color_labels_enabled") == false then "0" else "1"))
+	table.insert(parts, "labels:" .. (if tern.kv.get("color_labels_enabled") == true then "1" else "0"))
 	table.insert(parts, "buttons:" .. (if tern.kv.get("action_buttons_enabled") == false then "0" else "1"))
 	table.insert(parts, "focus:" .. (active_tab or 0))
 	table.insert(parts, "ntabs:" .. #tabs)
@@ -73,15 +73,6 @@ function view_mod.fingerprint(cx: WindowCx): string
 	return table.concat(parts, "|")
 end
 
--- Tern 0.9.35 layout motion: descendants carrying a unique `motionKey` glide to
--- their new places inside a container with `transition = "layout"`.
-local function motion_key(node: Node, key: string): Node
-	local props: { [string]: any } = node.p or {}
-	props.motionKey = key
-	node.p = props
-	return node
-end
-
 function view_mod.build(cx: WindowCx): Node
 	local items: { Node } = {}
 	local tabs = cx.session:tabs()
@@ -92,6 +83,7 @@ function view_mod.build(cx: WindowCx): Node
 	local in_move_mode = (tern.kv.get("moving_tab") ~= nil)
 	local moving_tab = tern.kv.get("moving_tab")
 	local show_buttons = (tern.kv.get("action_buttons_enabled") ~= false)
+	local labels_enabled = (tern.kv.get("color_labels_enabled") == true)
 
 	for _, s in sessions do
 		local collapsed = model.is_session_collapsed(s.id, s.current)
@@ -100,6 +92,7 @@ function view_mod.build(cx: WindowCx): Node
 		local session_tabs = {}
 		local ws_busy = 0
 		local ws_waiting = 0
+		local ws_alert = 0
 		for _, t in tabs do
 			if t.session == s.id then
 				table.insert(session_tabs, t)
@@ -107,15 +100,13 @@ function view_mod.build(cx: WindowCx): Node
 				if f then
 					if f.busy then ws_busy += 1 end
 					if f.waiting then ws_waiting += 1 end
+					if f.alert then ws_alert += 1 end
 				end
 			end
 		end
 
-		-- Filter chips stashed for now; pass all tabs through
-		local shown_tabs = {}
-		for _, t in session_tabs do
-			table.insert(shown_tabs, t)
-		end
+		-- Filter chips stashed for now; pass all tabs through (no copy needed)
+		local shown_tabs = session_tabs
 
 		local header_cells: { Node } = {
 			-- Single text node: chevron + name wrap together (prevents vertical text wrap)
@@ -131,6 +122,14 @@ function view_mod.build(cx: WindowCx): Node
 				key = "ws_wait_" .. s.id,
 				text = ws_waiting .. "?",
 				tone = "warn",
+				actions = { click = "ws:" .. s.id },
+			}))
+		end
+		if ws_alert > 0 then
+			table.insert(header_cells, tern.ui.node("badge", {
+				key = "ws_alert_" .. s.id,
+				text = ws_alert .. "!",
+				tone = "error",
 				actions = { click = "ws:" .. s.id },
 			}))
 		end
@@ -229,7 +228,7 @@ function view_mod.build(cx: WindowCx): Node
 				local tab_cells: { Node } = {
 					-- Single text node: branch + dot + name wrap together in narrow sidebars
 					tern.ui.node("text", {
-						key = "tab_" .. t.id,
+						key = "tab_txt_" .. t.id,
 						text = branch .. dot_glyph .. display_name,
 						actions = { click = "tab:" .. t.id },
 					}),
@@ -238,8 +237,7 @@ function view_mod.build(cx: WindowCx): Node
 				-- Color tag badge, gated by toggles, hidden during move mode
 				local tags_enabled = tern.kv.get("color_tags_enabled")
 				local show_tag = tags_enabled ~= false
-				local labels_enabled = tern.kv.get("color_labels_enabled")
-				local show_label = labels_enabled ~= false
+				local show_label = labels_enabled
 				if not in_move_mode and show_tag and effective_color and color_info then
 					local tag_text = if show_label then color_info.glyph .. " " .. effective_color else color_info.glyph
 					table.insert(tab_cells, tern.ui.node("badge", {
@@ -321,8 +319,7 @@ function view_mod.build(cx: WindowCx): Node
 
 				local tab_row = tern.ui.row(tab_cells)
 				local row_p: { [string]: any } = tab_row.p or {}
-				-- Child id the drag reports as `item` on release.
-				row_p.key = "tab_" .. t.id
+				row_p.key = "tab_row_" .. t.id
 				row_p.motionKey = "tab_" .. t.id
 				tab_row.p = row_p
 				table.insert(tab_rows, tab_row)
