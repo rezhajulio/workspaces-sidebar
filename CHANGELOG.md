@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.4.1] - 2026-12-20
+
+### Bug Fixes (review of 0.4.0)
+- **ui**: replace hand-counted `string.sub` click/drop key parsing with `key_id`, fixing dead chevron/+ /rename/lock/close workspace buttons
+- **ui**: reverse-order `reorder()` so downward/reverse drags do not scramble rows
+- **ui**: Escape uses scoped `ui.shortcut("root", "escape", ...)` (global `tern.bind("esc")` removed — preset rejected it); focus moves to root in move mode
+- **ui**: Move-here hides only on the moving tab's own workspace; context-menu Close tab disabled on last tab; closing a busy/waiting workspace asks `ui.confirm`; stale parked nodes pruned; `tab_act_icon` takes visibility (no double class call)
+- **window**: snapshot tabs sorted by position, fingerprint includes position + `is_agent`; mount failure backoff (3 tries); notification seeding on first poll, failed commands counted, no session-probing flash on notification click; palette moved name/color copied to new tab; close_tab guards last tab; duplicated consecutive `ensure_pinned`/`refresh` calls removed; icon names fixed; no-op auto-close command removed
+- **css**: drag insertion-line styles for `.drop-before` / `.drop-end`
+- **docs**: README updated for sidebar.panel, native drag reorder, removed canvas/ratio/split override text
+- **tests**: assertions for key parsing, reverse reorder, scoped Escape, confirm, backoff, seeded notifications, sorted snapshot, name/color carry
+
 ## [0.4.0] - 2026-12-20
 
 ### Features

@@ -138,8 +138,18 @@ local function build_snapshot(cx: WindowCx): (any, string)
 		)
 	end
 
-	local snap_tabs: { any } = {}
+	local sorted_tabs = {}
 	for _, t in tabs do
+		table.insert(sorted_tabs, t)
+	end
+	table.sort(sorted_tabs, function(a, b)
+		if (a.position or 0) ~= (b.position or 0) then
+			return (a.position or 0) < (b.position or 0)
+		end
+		return a.id < b.id
+	end)
+	local snap_tabs: { any } = {}
+	for _, t in sorted_tabs do
 		local tf = tab_flags[t.id]
 		local color = t.color or tern.kv.get("tab_color_" .. t.id)
 		local display = format.tab_display_name(t, cx)
@@ -156,7 +166,10 @@ local function build_snapshot(cx: WindowCx): (any, string)
 		})
 		local flag_str = ""
 		if tf then
-			flag_str = (if tf.busy then "B" else "") .. (if tf.waiting then "W" else "") .. (if tf.alert then "A" else "")
+			flag_str = (if tf.busy then "B" else "")
+				.. (if tf.waiting then "W" else "")
+				.. (if tf.alert then "A" else "")
+				.. (if tf.is_agent then "G" else "")
 		end
 		table.insert(
 			parts,
@@ -174,6 +187,8 @@ local function build_snapshot(cx: WindowCx): (any, string)
 				.. display
 				.. ":"
 				.. (t.cwd or "")
+				.. ":"
+				.. (t.position or 0)
 		)
 	end
 
@@ -213,6 +228,8 @@ local function mount_event(ev: any, cx: WindowCx?)
 end
 
 local refresh_scheduled = false
+local mount_fail_count = 0
+local MAX_MOUNT_FAILURES = 3
 
 local function sync_mount(cx: WindowCx)
 	if tern.kv.get("pinned") == false then
@@ -228,6 +245,9 @@ local function sync_mount(cx: WindowCx)
 	local snapshot, fp = build_snapshot(cx)
 
 	if not mounted then
+		if mount_fail_count >= MAX_MOUNT_FAILURES then
+			return
+		end
 		local ok, err = pcall(function()
 			tern.ui.mount(MOUNT_ID, {
 				ui = UI_ENTRY,
@@ -240,6 +260,7 @@ local function sync_mount(cx: WindowCx)
 					mounted = false
 					last_fp = nil
 					if reason == "failed" then
+						mount_fail_count += 1
 						tern.log.warn("workspaces-sidebar: mount failed", tostring(cerr))
 					end
 				end,
@@ -247,9 +268,11 @@ local function sync_mount(cx: WindowCx)
 		end)
 		if ok then
 			mounted = true
+			mount_fail_count = 0
 			last_fp = fp
 			last_mount_error = nil
 		else
+			mount_fail_count += 1
 			local msg = tostring(err)
 			if msg ~= last_mount_error then
 				last_mount_error = msg
@@ -292,7 +315,6 @@ local function schedule_refresh()
 		if cx then
 			model.invalidate()
 			pcall(ensure_pinned, cx)
-			pcall(refresh, cx)
 		end
 	end)
 end
@@ -397,6 +419,15 @@ local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: num
 		return false, "nothing to move"
 	end
 
+	local src_name: string? = nil
+	local src_color: string? = nil
+	for _, t in cx.session:tabs() do
+		if t.id == tab_id then
+			src_name = t.name
+			src_color = t.color or tern.kv.get("tab_color_" .. tab_id)
+			break
+		end
+	end
 	local first = table.remove(panes, 1)
 	local ok_move, new_tab, move_err = pcall(function()
 		return cx.layout:move_to_new_tab(first, session_id, { focus = false })
@@ -405,6 +436,14 @@ local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: num
 		tern.log.warn("workspaces-sidebar: move_to_new_tab failed", tostring(move_err or new_tab))
 		if switched then restore_session() end
 		return false, tostring(move_err or new_tab or "move failed")
+	end
+	-- Carry the tab's custom name and color to its new id.
+	if src_name and src_name ~= "" then
+		pcall(function() cx.layout:name_tab(new_tab, src_name) end)
+	end
+	if src_color then
+		pcall(function() cx.layout:color_tab(new_tab, src_color) end)
+		tern.kv.set("tab_color_" .. new_tab, src_color)
 	end
 
 	for _, p in panes do
@@ -604,12 +643,11 @@ tern.command({ id = "new", title = "Workspaces: new", icon = "plus", run = funct
 	cx.sessions:create({ name = name, cwd = cwd })
 	last_fp = nil
 	pcall(ensure_pinned, cx)
-	pcall(refresh, cx)
 end })
 tern.command({
 	id = "toggle_path_style",
 	title = "Workspaces: toggle path style (smart / fish)",
-	icon = "text",
+	icon = "pen",
 	run = function(cx)
 		local cur = tern.kv.get("path_style") or "smart"
 		local next_style = if cur == "smart" then "fish" else "smart"
@@ -681,7 +719,7 @@ tern.command({
 tern.command({
 	id = "toggle_color_labels",
 	title = "Workspaces: toggle color tag labels",
-	icon = "text",
+	icon = "pen",
 	run = function(cx)
 		local cur = tern.kv.get("color_labels_enabled")
 		local next_val = not (cur == true)
@@ -689,23 +727,6 @@ tern.command({
 		cx:toast("info", "Color tag labels: " .. (if next_val then "ON" else "OFF"))
 		last_fp = nil
 		refresh(cx)
-	end,
-})
-tern.command({
-	id = "toggle_auto_close_empty",
-	title = "Workspaces: toggle auto-close empty tabs",
-	icon = "x",
-	run = function(cx)
-		local cur = tern.kv.get("auto_close_empty_tabs")
-		if cur == nil then
-			cur = true
-		end
-		local next_val = not cur
-		tern.kv.set("auto_close_empty_tabs", next_val)
-		cx:toast("info", "Auto-close empty tabs: " .. (if next_val then "ON" else "OFF"))
-		if next_val then
-			model.auto_close_empty_tabs(cx)
-		end
 	end,
 })
 tern.command({
@@ -748,15 +769,6 @@ for i = 1, 9 do
 	tern.bind("cmd+alt+" .. i, "plugin.workspaces-sidebar.goto_ws_" .. i)
 end
 
--- Esc cancels move mode (guarded: only acts when moving_tab is set)
-tern.bind("esc", function(cx: WindowCx)
-	if tern.kv.get("moving_tab") then
-		tern.kv.set("moving_tab", nil)
-		cx:toast("info", "Move cancelled")
-		last_fp = nil
-		refresh(cx)
-	end
-end)
 
 
 -- Attention jump command
@@ -1015,8 +1027,29 @@ handle_action = function(cx: WindowCx, act: string): boolean?
 		finish()
 		return true
 	elseif kind == "close_tab" and nums[1] then
-		layout_mod.close_tab(cx, nums[1])
-		finish()
+		local tab_id = nums[1]
+		local tab_count = 0
+		for _, t in cx.session:tabs() do
+			if t.session == 0 then
+				-- placeholder
+			end
+		end
+		local target_session: number? = nil
+		local count_in_session = 0
+		for _, t in cx.session:tabs() do
+			if t.id == tab_id then
+				target_session = t.session
+			end
+		end
+		for _, t in cx.session:tabs() do
+			if t.session == target_session then
+				count_in_session += 1
+			end
+		end
+		if count_in_session > 1 then
+			layout_mod.close_tab(cx, tab_id)
+			finish()
+		end
 		return true
 	elseif kind == "rename_tab" and nums[1] then
 		rename_tab(cx, nums[1])
@@ -1195,43 +1228,14 @@ tern.command({
 tern.command({
 	id = "rename_tab",
 	title = "Workspaces: rename active tab",
-	icon = "text",
+	icon = "pen",
 	run = function(cx)
 		local focused = cx.session:focused()
 		local tab_id = if focused then cx.session:tab_of(focused) else nil
 		if not tab_id then
 			return
 		end
-		local cur_name: string? = nil
-		for _, t in cx.session:tabs() do
-			if t.id == tab_id then
-				cur_name = t.name
-				break
-			end
-		end
-		cx:prompt({
-			value = cur_name or "",
-			placeholder = "Tab name (empty restores default)",
-			action = "rename",
-		}):next(function(name: string?, err: string?, ncx: WindowCx?)
-			if not ncx then
-				return false
-			end
-			if err or name == nil then
-				return false
-			end
-			local trimmed = string.match(name, "^%s*(.-)%s*$") or name
-			local ok = pcall(function()
-				ncx.layout:name_tab(tab_id, if trimmed == "" then nil else trimmed)
-			end)
-			if ok then
-				last_fp = nil
-				pcall(refresh, ncx)
-			else
-				ncx:toast("error", "Rename failed")
-			end
-			return true
-		end)
+		rename_tab(cx, tab_id)
 	end,
 })
 -- Fuzzy switcher across every workspace and tab.
@@ -1297,7 +1301,7 @@ tern.command({
 tern.command({
 	id = "clear_alerts",
 	title = "Workspaces: clear alerts",
-	icon = "alert",
+	icon = "bell",
 	run = function(cx)
 		local cleared = 0
 		for _, p in cx.session:panes() do
@@ -1371,25 +1375,29 @@ local function update_widget(cx: WindowCx)
 	local rows: { WidgetCardRow } = {}
 	local current_name = if ok_c and cur then cur.name else ""
 	local cur_tabs = 0
-	local attn_wait, attn_alert = 0, 0
+	local wait_by_session: { [number]: number } = {}
+	local alert_by_session: { [number]: number } = {}
 	do
-		local ok_ag, agents = pcall(function() return cx.agents:list() end)
-		if ok_ag and agents then
-			for _, a in agents do
-				if a.state == "waiting_input" then
-					attn_wait += 1
-				end
-			end
-		end
-		local ok_p, panes = pcall(function() return cx.session:panes() end)
-		if ok_p and panes then
-			for _, p in panes do
-				if p.alert and not model.is_mine(cx, p.pane) then
-					attn_alert += 1
+		local ok_flags, flags = pcall(model.collect_tab_flags, cx)
+		if ok_flags and flags and ok_t and tabs then
+			for _, t in tabs do
+				local f = flags[t.id]
+				if f then
+					if f.waiting then
+						wait_by_session[t.session] = (wait_by_session[t.session] or 0) + 1
+					end
+					if f.alert then
+						alert_by_session[t.session] = (alert_by_session[t.session] or 0) + 1
+					end
 				end
 			end
 		end
 	end
+	local cur_wait = if cur_id then wait_by_session[cur_id] or 0 else 0
+	local cur_alert = if cur_id then alert_by_session[cur_id] or 0 else 0
+	local attn_total = cur_wait + cur_alert
+	local attn_wait = cur_wait
+	local attn_alert = cur_alert
 	local attn_total = attn_wait + attn_alert
 	local ok_h, hosts = pcall(function() return cx.hosts:list() end)
 	local host_line = ""
@@ -1428,7 +1436,7 @@ local function update_widget(cx: WindowCx)
 	end
 	for _, s in sessions do
 		local n = session_tab_count(s, if s.current then live else 0)
-		table.insert(parts, s.id .. ":" .. (if s.current then "1" else "0") .. ":" .. (s.locked and "L" or "U") .. ":" .. s.name .. ":" .. n .. ":" .. attn_total .. ":" .. attn_alert)
+		table.insert(parts, s.id .. ":" .. (if s.current then "1" else "0") .. ":" .. (s.locked and "L" or "U") .. ":" .. s.name .. ":" .. n .. ":" .. (wait_by_session[s.id] or 0) .. ":" .. (alert_by_session[s.id] or 0))
 		if s.current then
 			if current_name == "" then
 				current_name = s.name
@@ -1442,9 +1450,11 @@ local function update_widget(cx: WindowCx)
 			end
 			local row_text = clip(s.name, 160) .. " · " .. n .. (if n == 1 then " tab" else " tabs")
 			local row_tone = if s.current then "accent" else "muted"
-			if s.current and attn_total > 0 then
-				row_text ..= " · " .. attn_total .. (if attn_alert > 0 then "!" else "?")
-				row_tone = if attn_alert > 0 then "error" elseif attn_wait > 0 then "warn" else "accent"
+			local sw = wait_by_session[s.id] or 0
+			local sa = alert_by_session[s.id] or 0
+			if sw + sa > 0 then
+				row_text ..= " · " .. (sw + sa) .. (if sa > 0 then "!" else "?")
+				row_tone = if sa > 0 then "error" elseif sw > 0 then "warn" else row_tone
 			end
 			table.insert(rows, {
 				id = "ws-" .. s.id,
@@ -1519,7 +1529,6 @@ tern.on("widget_action", function(ev: WidgetActionEvent, cx: WindowCx): boolean?
 		last_fp = nil
 		model.invalidate()
 		pcall(ensure_pinned, cx)
-		pcall(refresh, cx)
 		pcall(update_widget, cx)
 		cx:toast("info", "Workspace: " .. target.name)
 		return true
@@ -1536,7 +1545,6 @@ tern.on("widget_action", function(ev: WidgetActionEvent, cx: WindowCx): boolean?
 		last_fp = nil
 		model.invalidate()
 		pcall(ensure_pinned, cx)
-		pcall(refresh, cx)
 		pcall(update_widget, cx)
 		return true
 	end
@@ -1546,6 +1554,7 @@ end)
 -- Background OS notifications: post once when a pane starts waiting or alerts (cx:notify is a
 -- no-op while Tern is active), clear the notification when the state ends.
 local attn_notified: { [number]: string } = {}
+local attn_seeded = false
 local function check_notifications(cx: WindowCx)
 	local cur_state: { [number]: string } = {}
 	local ok_ag, agents = pcall(function() return cx.agents:list() end)
@@ -1559,10 +1568,18 @@ local function check_notifications(cx: WindowCx)
 	local ok_p, panes = pcall(function() return cx.session:panes() end)
 	if ok_p and panes then
 		for _, p in panes do
-			if p.alert and not model.is_mine(cx, p.pane) and cur_state[p.pane] ~= "waiting" then
+			local failed = p.last and p.last.status and p.last.status ~= 0
+			if (p.alert or failed) and not model.is_mine(cx, p.pane) and cur_state[p.pane] ~= "waiting" then
 				cur_state[p.pane] = "alert"
 			end
 		end
+	end
+	if not attn_seeded then
+		attn_seeded = true
+		for pane, st in cur_state do
+			attn_notified[pane] = st
+		end
+		return
 	end
 	for pane, st in cur_state do
 		if attn_notified[pane] ~= st then
@@ -1603,32 +1620,14 @@ tern.on("notification_action", function(ev: NotificationActionEvent, cx: WindowC
 	if not pane then
 		return
 	end
+	-- Tern already switched tab/session and brought the window forward on ev.pane; just
+	-- focus it and refresh. Never probe other sessions (that flash every workspace).
 	local ok_p, pinfo = pcall(function() return cx.session:pane(pane) end)
 	if ok_p and pinfo then
-		cx.layout:focus(pane)
+		pcall(function() cx.layout:focus(pane) end)
 		last_fp = nil
 		refresh(cx)
-		return
 	end
-	-- The block lives in another workspace: find its session by probing each one.
-	local ok_s, sessions = pcall(function() return cx.sessions:list() end)
-	if not ok_s or not sessions then
-		return
-	end
-	local origin = cx.sessions:current().id
-	for _, s in sessions do
-		if s.id ~= origin then
-			pcall(function() cx.sessions:switch(s.id) end)
-			local ok_f, found = pcall(function() return cx.session:pane(pane) end)
-			if ok_f and found then
-				pcall(function() cx.layout:focus(pane) end)
-				last_fp = nil
-				refresh(cx)
-				return
-			end
-		end
-	end
-	pcall(function() cx.sessions:switch(origin) end)
 end)
 
 -- Single cache lifetime per poll cycle; caches invalidated on any mutation
@@ -1686,7 +1685,6 @@ tern.on("window_start", function(cx: WindowCx)
 	last_fp = nil
 	model.invalidate()
 	pcall(ensure_pinned, cx)
-	pcall(refresh, cx)
 	pcall(update_widget, cx)
 end)
 
@@ -1700,7 +1698,6 @@ tern.on("tab_created", function(_ev: TabEvent, cx: WindowCx)
 	last_fp = nil
 	model.invalidate()
 	pcall(ensure_pinned, cx)
-	pcall(refresh, cx)
 end)
 
 tern.on("tab_closed", function(ev: TabEvent, cx: WindowCx)
@@ -1709,7 +1706,6 @@ tern.on("tab_closed", function(ev: TabEvent, cx: WindowCx)
 	last_fp = nil
 	model.invalidate()
 	pcall(ensure_pinned, cx)
-	pcall(refresh, cx)
 end)
 
 tern.on("focus", function(_ev: any, _cx: WindowCx)

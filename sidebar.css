@@ -366,3 +366,11 @@
 .ws-cancelmove:hover {
 	background: var(--bad-tint-strong);
 }
+.wsp .ws-tab.drop-before,
+.wsp .ws-strip.drop-before {
+	box-shadow: inset 0 2px 0 var(--accent);
+}
+.wsp .ws-tab.drop-end,
+.wsp .ws-strip.drop-end {
+	box-shadow: inset 0 -2px 0 var(--accent);
+}

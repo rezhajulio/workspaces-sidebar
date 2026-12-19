@@ -8,7 +8,7 @@ If you keep several agents and long-running commands going across sessions, you 
 
 ## What you get
 
-A native canvas pane on the left of every tab. It lists your sessions as workspaces, with each session's tabs nested underneath. Each tab shows a live status badge:
+A native Tern window sidebar on the left. It lists your sessions as workspaces, with each session's tabs nested underneath. Each tab shows a live status badge:
 
 | Badge | Meaning |
 | --- | --- |
@@ -48,16 +48,12 @@ To rename a workspace, click the `✎` icon on its header, or run `Workspaces: r
 
 `✕` closes a tab or an unlocked workspace. Accidental workspace closure is prevented by locking it with the 🔒/🔓 button. When a session ends (from another window, `tern kill session`, or an `--end-on-success` block), its fold state is cleaned up and the sidebar redraws immediately.
 
-Press Ctrl+D in a shell and the tab closes cleanly. Without this, you get an orphaned sidebar sitting alone in a dead tab. Toggleable in settings.
 ### Layout and focus
 
-The sidebar mounts itself on every tab. On Tern 0.9.8+, it opens directly at your saved width using native canvas placement, without resize hops or visual flicker. Drag the divider once and every tab follows; the plugin calibrates against window width automatically.
+The sidebar is one native Tern window panel (`sidebar.panel` slot) shared by every tab; switching tabs never rebuilds it. Drag a divider to resize it; the size persists across tabs.
 
 Focus behaves. Clicking around the sidebar never leaves focus stranded on it, and switching tabs restores the terminal focus of the tab you're going to. Rapid tab switching and focus changes are debounced so you never hit frame budget limits.
-Splitting panes respects the sidebar:
-- **Split down (`Shift+Cmd+D`)**: When focused on the sidebar, splits downward into the empty space below the `+ Workspace` button. Perfect for pinning an agent, task manager, or log monitor under the rail.
-- **Split right (`Cmd+D`)**: When focused on the sidebar, automatically redirects to the active terminal pane instead of splitting the rail into narrow, unreadable slivers.
-- **Drag-and-drop**: You can drag any terminal or block into the area beneath the sidebar rail. It stays pinned there across tab polls.
+Right-click rows and workspace headers for context menus (rename, color, move, close).
 
 Paths come in two styles: **smart** (shows folder basename, or `parent/basename` for generic directories like `src`) and **fish** (abbreviates parents to single characters like `~/W/p/tern-sidebar`). Color tag labels can be shown or hidden.
 ## Install
@@ -98,7 +94,6 @@ Palette commands and keyboard shortcuts:
 | `Workspaces: toggle path style (smart / fish)` | — | Switch between smart basename and fish abbreviated paths |
 | `Workspaces: toggle color tags` | — | Show or hide colored dot indicators on tabs |
 | `Workspaces: toggle color tag labels` | — | Show or hide textual color names |
-| `Workspaces: toggle auto-close empty tabs` | — | Toggle whether Ctrl+D shell exit auto-closes the tab |
 | `Workspaces: toggle action buttons` | — | Show or hide interactive action buttons (+, ✎, 🔒, ⇥, ✕) |
 
 Mouse actions on the sidebar:
@@ -108,7 +103,6 @@ Mouse actions on the sidebar:
 | Switch workspace | Click another workspace name |
 | Fold / unfold current workspace | Click the current workspace header (chevron name) |
 | Jump to tab | Click tab row |
-| Fold / unfold folded workspace | Click the tab-count badge (or its header to switch) |
 | Rename workspace | Click `✎` icon |
 | New tab in workspace cwd | Click `+` on workspace header |
 | New workspace from current cwd | Click `+ Workspace` at bottom of rail |
@@ -117,9 +111,8 @@ Mouse actions on the sidebar:
 | Lock / unlock workspace | Click `🔒` / `🔓` icon |
 | Cycle tab color tag | Click the color indicator circle |
 | Move tab between workspaces | Click `⇥` badge, then `Move here` on target (or run `Workspaces: move tab to workspace...` from the command palette) |
-| Reorder tab in workspace | `Shift`-click row to move up, `Alt`-click to move down |
+| Reorder tab in workspace | Drag the tab row inside its workspace, or use palette up/down |
 | Toggle sidebar | Click the workspace name segment in the status line |
-| Stack block under rail | Press `Shift+Cmd+D` or drag block under the rail |
 
 ## Toggles and settings
 
@@ -130,10 +123,8 @@ Settings are persisted across Tern restarts via `tern.kv`:
 | `path_style` | `"smart"` | Directory formatting: `"smart"` vs `"fish"` |
 | `color_tags_enabled` | `true` | Show or hide color tags on tabs |
 | `color_labels_enabled` | `false` | Show textual color tag labels beside glyphs |
-| `auto_close_empty_tabs` | `true` | Auto-close orphaned tab when shell exits (Ctrl+D) |
 | `pinned` | `true` | Pinned sidebar rail visibility |
 | `action_buttons_enabled` | `true` | Show or hide action buttons (+, ✎, 🔒, ⇥, ✕) |
-| `sidebar_ratio` | dynamic | Divider width ratio, synced across tabs on drag |
 
 The plugin also registers a top-bar **Workspaces** widget (Tern 0.9.35+) showing the current workspace and its tab count; click it to toggle the sidebar. Its hover card lists every workspace with a tab-count meter and, with up to six workspaces, a segmented tabs row for one-click switching (Tern 0.9.61+).
 
@@ -147,7 +138,7 @@ Updates are event-driven: shell directory changes (`cwd`), command lifecycle (`c
 
 Some things are stashed until Tern exposes the APIs they need: session notes and filter chips.
 
-Tern's canvas `drag`/`drop` reaches a canvas owner without the dragged child's id (`CanvasAction` has no `item` in 0.9.61), so the sidebar does not use canvas drag. Reordering is modifier-click and palette commands until the sidebar moves to Tern's native `sidebar.panel` mount.
+Drag-and-drop uses the `ui.drag`/`drop` API of the `sidebar.panel` bundle, so the dragged tab id travels in our payload.
 ## Development
 
 ```sh
@@ -165,7 +156,8 @@ Layout of the repo:
 | `format.luau` | Formatting helpers |
 | `model.luau` | State |
 | `layout.luau` | Layout |
-| `view.luau` | Drawing |
+| `ui.luau` | Native sidebar bundle |
+| `sidebar.css` | Bundle styles |
 | `tern.d.luau` | Types, regenerate with `tern plugin types .` |
 | `check_test.py` | Manifest and action parser asserts |
 

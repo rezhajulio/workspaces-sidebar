@@ -206,4 +206,14 @@ for act, kind, rest in (
     m = action_re.match(act)
     assert m is not None and m.group(1) == kind and m.group(2) == rest
 
+# Review fixes (0.4.1)
+assert 'key_id(key, "wschev")' in ui_source, "click dispatch must use key_id parsing"
+assert "#keys, 1, -1" in ui_source or "for i = #keys, 1, -1" in ui_source, "reorder must iterate in reverse"
+assert 'ui.shortcut("root", "escape"' in ui_source, "missing scoped Escape shortcut"
+assert 'ui.confirm(' in ui_source, "missing close confirmation"
+assert "mount_fail_count" in win_source, "missing mount failure backoff"
+assert "attn_seeded" in win_source, "missing notification seed on first poll"
+assert "sorted_tabs" in win_source, "snapshot tabs must be sorted by position"
+assert "name_tab(new_tab, src_name)" in win_source, "move must carry tab name"
+assert "color_tab(new_tab, src_color)" in win_source, "move must carry tab color"
 print("ok")
