@@ -369,26 +369,74 @@ local function get_session_cwd(cx: WindowCx, session_id: number): string
 	end
 	return HOME
 end
+-- Moves a whole tab (every block plus its splits) into another session as ONE tab.
+-- Moving one pane per `move_to_new_tab` scattered an N-pane tab into N tabs, and left the
+-- sidebar pane behind in a ghost tab. First block opens the destination tab; the rest fold
+-- into it; whatever remains of the source tab (our rail) is closed.
 local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: number)
-	if session_id ~= cx.sessions:current().id then
-		cx.sessions:switch(session_id)
+	local ok_cur, cur = pcall(function() return cx.sessions:current() end)
+	if not ok_cur or not cur then
+		return
 	end
+	local src_session: number? = nil
+	for _, t in cx.session:tabs() do
+		if t.id == tab_id then
+			src_session = t.session
+			break
+		end
+	end
+	if not src_session or src_session == session_id then
+		return
+	end
+	-- A tab can only be rearranged while its session is the one shown.
+	if cur.id ~= src_session then
+		cx.sessions:switch(src_session)
+	end
+	local panes: { number } = {}
 	local l = cx.session:layout(tab_id)
 	if l and l.root then
-		local panes_to_move: { number } = {}
 		local function collect(t: TabTree?)
 			if not t then return end
 			if t.pane and not model.is_mine(cx, t.pane) then
-				table.insert(panes_to_move, t.pane)
+				table.insert(panes, t.pane)
 			end
 			collect(t[1])
 			collect(t[2])
 		end
 		collect(l.root)
-		for _, p in panes_to_move do
-			cx.layout:move_to_new_tab(p, session_id, { focus = false })
+	else
+		for _, t in cx.session:tabs() do
+			if t.id == tab_id and t.pane and not model.is_mine(cx, t.pane) then
+				table.insert(panes, t.pane)
+				break
+			end
 		end
 	end
+	if #panes == 0 then
+		return
+	end
+
+	local first = table.remove(panes, 1)
+	local ok_move, new_tab = pcall(function()
+		return cx.layout:move_to_new_tab(first, session_id, { focus = false })
+	end)
+	if not ok_move or not new_tab then
+		return
+	end
+	for _, p in panes do
+		pcall(function()
+			cx.layout:move_to_tab(p, new_tab, { focus = false })
+		end)
+	end
+	-- Close what is left of the source tab (the sidebar pane); a moved-away tab is gone.
+	pcall(function()
+		layout_mod.close_tab(cx, tab_id)
+	end)
+	-- Land on the destination when the user was looking at the source session, so the
+	-- moved tab is in front of them; when they dragged from a background workspace, put
+	-- them back on the session they were already viewing.
+	local back_to = if cur.id == src_session then session_id else cur.id
+	pcall(function() cx.sessions:switch(back_to) end)
 end
 
 local function pick_move_target(cx: WindowCx, tab_id: number)
@@ -987,12 +1035,21 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 			or tonumber(string.match(node_id, "tab_(%d+)"))
 		local index = tonumber(ev.value)
 		if tab_id and index then
-			cx.layout:order_tab(tab_id, index + 1)
+			pcall(function()
+				cx.layout:order_tab(tab_id, index + 1)
+			end)
 			model.invalidate()
 			last_fp = nil
 			refresh(cx)
 			return true
 		end
+		tern.log.warn(
+			"workspaces-sidebar: reorder_tab not understood",
+			"node=" .. tostring(ev.node),
+			"item=" .. tostring(ev_any.item),
+			"id=" .. tostring(ev_any.id),
+			"value=" .. tostring(ev.value)
+		)
 		return nil
 	end
 
@@ -1011,25 +1068,20 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 		local target_session = tonumber(string.match(node_id, "ws_head_(%d+)"))
 			or tonumber(string.match(act_payload, "(%d+)"))
 		if tab_id and target_session then
-			local pane = layout_mod.find_tab_terminal(cx, model.is_mine, tab_id)
-			if not pane then
-				for _, t in cx.session:tabs() do
-					if t.id == tab_id then
-						pane = t.pane
-						break
-					end
-				end
-			end
-			if pane then
-				cx.layout:move_to_new_tab(pane, target_session, { focus = false })
-			else
-				move_tab_to_session(cx, tab_id, target_session)
-			end
+			move_tab_to_session(cx, tab_id, target_session)
 			model.invalidate()
 			last_fp = nil
 			refresh(cx)
 			return true
 		end
+		tern.log.warn(
+			"workspaces-sidebar: move_tab_to_ws not understood",
+			"node=" .. tostring(ev.node),
+			"item=" .. tostring(ev_any.item),
+			"id=" .. tostring(ev_any.id),
+			"value=" .. tostring(ev.value),
+			"payload=" .. tostring(act_payload)
+		)
 		return nil
 	end
 
@@ -1261,7 +1313,7 @@ tern.on("window_start", function(cx: WindowCx)
 	pcall(update_widget, cx)
 end)
 
-tern.on("pane_closed", function(ev: PaneEvent, cx: WindowCx)
+tern.on("pane_closed", function(ev: PaneLifecycleEvent, cx: WindowCx)
 	pane_fp[ev.pane] = nil
 	pcall(model.auto_close_empty_tabs, cx)
 	last_fp = nil

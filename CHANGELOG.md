@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.2.3] - 2026-12-20
+
+### Bug Fixes
+- **move**: moving a tab to another workspace now moves the whole tab as one tab (first block opens the destination tab, the remaining split blocks fold into it) instead of scattering an N-pane tab into N tabs; the source tab's leftover sidebar pane is closed and the shown session is restored correctly
+- **move**: drag-drop moves and the palette `move tab to workspace` command share the same whole-tab path
+- **types**: regenerate for Tern 0.9.61 (`pane_closed` payload is `PaneLifecycleEvent`; `PaneEvent` is now a pointer event)
+- **drag**: `order_tab` is pcall-guarded and unparsed drag/drop events log their fields so a format change is visible in `tern.log`
+
 ## [0.2.2] - 2026-12-03
 
 ### Bug Fixes
