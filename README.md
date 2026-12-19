@@ -39,7 +39,7 @@ Each workspace folds with its chevron. A collapsed workspace shows its tab count
 
 Tabs can carry color tags. Click the color badge to cycle through Tern's native tab colors: blue, green, yellow, orange, red, purple, teal, pink. Tags persist across restarts.
 
-To move a tab to another workspace, drag its row and drop it on the target workspace header. To reorder inside a workspace, drag the row up or down its own strip (Tern 0.9.35+ native drag), or shift-click a row to move it up and alt-click to move it down. Without a mouse, run `Workspaces: move tab to workspace...` from the command palette to pick a target via fuzzy picker.
+To move a tab to another workspace, run `Workspaces: move tab to workspace...` from the command palette to pick a target via fuzzy picker. To reorder inside a workspace, shift-click a tab row to move it up or alt-click to move it down; the palette also has `Workspaces: move active tab up` / `down` (`Cmd+Alt+Shift+↑/↓`).
 ### Creating and closing
 
 The `+` on a workspace header opens a new tab in that workspace's directory. `+ Workspace` at the bottom creates a session named after your current folder and opens it there. If the name is taken, it dedups.
@@ -110,8 +110,8 @@ Mouse actions on the sidebar:
 | Close workspace | Click `✕` on workspace header (unlocked only) |
 | Lock / unlock workspace | Click `🔒` / `🔓` icon |
 | Cycle tab color tag | Click the color indicator circle |
-| Move tab between workspaces | Drag a tab row onto the target workspace header |
-| Reorder tab in workspace | Drag a tab row up or down its workspace (or `Shift`-click up, `Alt`-click down) |
+| Move tab between workspaces | Command palette: `Workspaces: move tab to workspace...` |
+| Reorder tab in workspace | `Shift`-click row to move up, `Alt`-click to move down |
 | Toggle sidebar | Click the workspace name segment in the status line |
 | Stack block under rail | Press `Shift+Cmd+D` or drag block under the rail |
 
@@ -139,7 +139,7 @@ Updates are event-driven: shell directory changes (`cwd`), command lifecycle (`c
 
 Some things are stashed until Tern exposes the APIs they need: session notes and filter chips.
 
-Drag-and-drop reorder works natively on Tern 0.9.35+: canvas containers take `drag` and nodes take `drop`, so a tab row reorders within its workspace and moves across workspaces when dropped on a header. On older Tern, reuse modifier-click instead.
+Tern's canvas `drag`/`drop` reaches a canvas owner without the dragged child's id (`CanvasAction` has no `item` in 0.9.61), so the sidebar does not use canvas drag. Reordering is modifier-click and palette commands until the sidebar moves to Tern's native `sidebar.panel` mount.
 ## Development
 
 ```sh

@@ -847,6 +847,47 @@ tern.command({
 		end
 	end,
 })
+local function shift_tab(cx: WindowCx, d: number)
+	local focused = cx.session:focused()
+	local tab_id = if focused then cx.session:tab_of(focused) else nil
+	if not tab_id then
+		return
+	end
+	for _, t in cx.session:tabs() do
+		if t.id == tab_id then
+			local pos = t.position + d
+			if pos >= 1 then
+				local ok = pcall(function()
+					cx.layout:order_tab(tab_id, pos)
+				end)
+				if ok then
+					model.invalidate()
+					last_fp = nil
+					refresh(cx)
+				end
+			end
+			return
+		end
+	end
+end
+tern.command({
+	id = "move_tab_up",
+	title = "Workspaces: move active tab up",
+	icon = "sidebar",
+	keys = { "cmd+alt+shift+up" },
+	run = function(cx)
+		shift_tab(cx, -1)
+	end,
+})
+tern.command({
+	id = "move_tab_down",
+	title = "Workspaces: move active tab down",
+	icon = "sidebar",
+	keys = { "cmd+alt+shift+down" },
+	run = function(cx)
+		shift_tab(cx, 1)
+	end,
+})
 
 tern.chrome.status(function(_pane: StatusPaneInfo): { StatusSegment }?
 	return cached_status_segments
@@ -1048,71 +1089,6 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 	local kind, id = string.match(act_name, "^([%a_]+):?(%d*)$")
 	local n = tonumber(id)
 
-
-	-- Native drag: a tab row moved inside its workspace tab strip.
-	-- Release sends {id = <drag container>, act = "reorder_tab", item = <child id>, value = <0-based index>}.
-	if kind == "reorder_tab" then
-		local ev_any = ev :: any
-		local item = tostring(ev_any.item or "")
-		local node_id = tostring(ev.node or "")
-		if node_id == "" then
-			node_id = tostring(ev_any.id or "")
-		end
-		-- Child id carries the tab ("....tab_5"); act payload, if unsplit, carries the session.
-		local tab_id = tonumber(string.match(item, "tab_(%d+)"))
-			or tonumber(string.match(item, "(%d+)"))
-			or tonumber(string.match(node_id, "tab_(%d+)"))
-		local index = tonumber(ev.value)
-		if tab_id and index then
-			pcall(function()
-				cx.layout:order_tab(tab_id, index + 1)
-			end)
-			model.invalidate()
-			last_fp = nil
-			refresh(cx)
-			return true
-		end
-		tern.log.warn(
-			"workspaces-sidebar: reorder_tab not understood",
-			"node=" .. tostring(ev.node),
-			"item=" .. tostring(ev_any.item),
-			"id=" .. tostring(ev_any.id),
-			"value=" .. tostring(ev.value)
-		)
-		return nil
-	end
-
-	-- Native drop: a tab row dropped on another workspace header row.
-	-- Release sends {id = <drop node>, act = "move_tab_to_ws", item = <child id>, value = "before"|"after"}.
-	if kind == "move_tab_to_ws" then
-		local ev_any = ev :: any
-		local item = tostring(ev_any.item or "")
-		local node_id = tostring(ev.node or "")
-		if node_id == "" then
-			node_id = tostring(ev_any.id or "")
-		end
-		local tab_id = tonumber(string.match(item, "tab_(%d+)"))
-			or tonumber(string.match(item, "(%d+)"))
-			or tonumber(string.match(node_id, "tab_(%d+)"))
-		local target_session = tonumber(string.match(node_id, "ws_head_(%d+)"))
-			or tonumber(string.match(act_payload, "(%d+)"))
-		if tab_id and target_session then
-			move_tab_to_session(cx, tab_id, target_session)
-			model.invalidate()
-			last_fp = nil
-			refresh(cx)
-			return true
-		end
-		tern.log.warn(
-			"workspaces-sidebar: move_tab_to_ws not understood",
-			"node=" .. tostring(ev.node),
-			"item=" .. tostring(ev_any.item),
-			"id=" .. tostring(ev_any.id),
-			"value=" .. tostring(ev.value),
-			"payload=" .. tostring(act_payload)
-		)
-		return nil
-	end
 
 	local cur_focused = cx.session:focused()
 	local cur_tab = if cur_focused then cx.session:tab_of(cur_focused) else nil

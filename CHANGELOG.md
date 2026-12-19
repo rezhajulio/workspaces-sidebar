@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.3.1] - 2026-12-20
+
+### Bug Fixes
+- **drag**: remove canvas `drag`/`drop` props from tab rows and workspace headers. Tern 0.9.61's `canvas_action` does not include the dragged child (`item` is nil, confirmed in `tern.log`: `reorder_tab not understood node=main.1.tab_strip_… item=nil`), so the release was rejected with "Nothing handles “reorder_tab” here" and the row snapped back after ~1.5 s
+- **reorder**: add `Workspaces: move active tab up` (`Cmd+Alt+Shift+↑`) and `down` (`Cmd+Alt+Shift+↓`) commands; `Shift`/`Alt`-click reorder on rows and the palette move-to-workspace picker remain
+
 ## [0.3.0] - 2026-12-20
 
 ### Features

@@ -194,11 +194,9 @@ function view_mod.build(cx: WindowCx): Node
 			end
 		end
 
-		-- Header row is a drop target: a tab dragged from any workspace tab strip lands here.
 		local header_row = tern.ui.row(header_cells)
 		local head_p: { [string]: any } = header_row.p or {}
 		head_p.key = "ws_head_" .. s.id
-		head_p.drop = "move_tab_to_ws=" .. s.id
 		head_p.motionKey = "ws_" .. s.id
 		header_row.p = head_p
 		table.insert(items, header_row)
@@ -298,11 +296,11 @@ function view_mod.build(cx: WindowCx): Node
 				table.insert(tab_rows, tab_row)
 			end
 
-			-- Container drag: reordering a tab row sends reorder_tab=<session> with item + 0-based index.
+			-- Plain strip: canvas `drag`/`drop` cannot say which child moved (CanvasAction has no
+			-- `item` in Tern 0.9.61), so reordering uses modifier-clicks and palette commands.
 			local strip = tern.ui.col(tab_rows)
 			local strip_p: { [string]: any } = strip.p or {}
 			strip_p.key = "tab_strip_" .. s.id
-			strip_p.drag = "reorder_tab=" .. s.id
 			strip.p = strip_p
 			table.insert(items, strip)
 		end
