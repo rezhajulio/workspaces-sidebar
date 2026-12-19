@@ -6,11 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.3.2] - 2026-12-20
+
+### Bug Fixes
+- **move**: a failed `move_to_tab` fold now falls back to `move_to_new_tab` instead of being dropped by the source-tab cleanup; the source tab is closed only when no non-sidebar block remains in it (a leftover block is reported as "some blocks stayed behind" and shown in an error toast, never silently closed)
+- **move**: restore the `⇥` badge / **Move here** / `Esc` move mode, because Tern 0.9.61 canvas `drag`/`drop` cannot identify the dragged tab (`CanvasAction` has no `item`)
+- **keys**: drop the `Cmd+Alt+Shift+↑/↓` bindings on `move_tab_up` / `move_tab_down`; Tern's preset owns those chords, so the plugin's bindings were ignored. Commands stay in the palette
+
 ## [0.3.1] - 2026-12-20
 
 ### Bug Fixes
 - **drag**: remove canvas `drag`/`drop` props from tab rows and workspace headers. Tern 0.9.61's `canvas_action` does not include the dragged child (`item` is nil, confirmed in `tern.log`: `reorder_tab not understood node=main.1.tab_strip_… item=nil`), so the release was rejected with "Nothing handles “reorder_tab” here" and the row snapped back after ~1.5 s
-- **reorder**: add `Workspaces: move active tab up` (`Cmd+Alt+Shift+↑`) and `down` (`Cmd+Alt+Shift+↓`) commands; `Shift`/`Alt`-click reorder on rows and the palette move-to-workspace picker remain
+- **reorder**: add `Workspaces: move active tab up` and `down` palette commands; `Shift`/`Alt`-click reorder on rows and the palette move-to-workspace picker remain
 
 ## [0.3.0] - 2026-12-20
 

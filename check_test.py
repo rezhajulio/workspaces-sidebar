@@ -168,4 +168,7 @@ assert 'id = "move_tab_up"' in win_source, "missing move_tab_up command"
 assert 'id = "move_tab_down"' in win_source, "missing move_tab_down command"
 assert "order_tab(" in win_source, "missing order_tab call in window.luau"
 assert "move_to_new_tab(" in win_source, "missing move_to_new_tab call in window.luau"
+# A failed fold must never let the source tab's cleanup close a block that stayed behind.
+assert "foreign_left" in win_source, "source tab cleanup must check for leftover blocks"
+assert "some blocks stayed behind" in win_source, "partial move must be reported"
 print("ok")

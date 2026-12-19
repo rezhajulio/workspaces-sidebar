@@ -370,13 +370,12 @@ local function get_session_cwd(cx: WindowCx, session_id: number): string
 	return HOME
 end
 -- Moves a whole tab (every block plus its splits) into another session as ONE tab.
--- Moving one pane per `move_to_new_tab` scattered an N-pane tab into N tabs, and left the
--- sidebar pane behind in a ghost tab. First block opens the destination tab; the rest fold
--- into it; whatever remains of the source tab (our rail) is closed.
-local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: number)
+-- Never closes the source tab while a non-sidebar block is still in it: a failed fold used to
+-- destroy that block when the leftover source tab was closed.
+local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: number): (boolean, string?)
 	local ok_cur, cur = pcall(function() return cx.sessions:current() end)
 	if not ok_cur or not cur then
-		return
+		return false, "no current workspace"
 	end
 	local src_session: number? = nil
 	for _, t in cx.session:tabs() do
@@ -385,60 +384,96 @@ local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: num
 			break
 		end
 	end
-	if not src_session or src_session == session_id then
-		return
+	if not src_session then
+		return false, "tab not found"
 	end
-	-- A tab can only be rearranged while its session is the one shown.
+	if src_session == session_id then
+		return false, "already in that workspace"
+	end
+	local switched = false
 	if cur.id ~= src_session then
 		cx.sessions:switch(src_session)
+		switched = true
+	end
+	local function restore_session()
+		local back_to = if cur.id == src_session then session_id else cur.id
+		pcall(function() cx.sessions:switch(back_to) end)
+	end
+
+	local l = cx.session:layout(tab_id)
+	if not l or not l.root then
+		if switched then restore_session() end
+		return false, "tab layout unavailable"
 	end
 	local panes: { number } = {}
-	local l = cx.session:layout(tab_id)
-	if l and l.root then
-		local function collect(t: TabTree?)
-			if not t then return end
-			if t.pane and not model.is_mine(cx, t.pane) then
-				table.insert(panes, t.pane)
-			end
-			collect(t[1])
-			collect(t[2])
+	local function collect(t: TabTree?)
+		if not t then return end
+		if t.pane and not model.is_mine(cx, t.pane) then
+			table.insert(panes, t.pane)
 		end
-		collect(l.root)
-	else
-		for _, t in cx.session:tabs() do
-			if t.id == tab_id and t.pane and not model.is_mine(cx, t.pane) then
-				table.insert(panes, t.pane)
-				break
-			end
-		end
+		collect(t[1])
+		collect(t[2])
 	end
+	collect(l.root)
 	if #panes == 0 then
-		return
+		if switched then restore_session() end
+		return false, "nothing to move"
 	end
 
 	local first = table.remove(panes, 1)
-	local ok_move, new_tab = pcall(function()
+	local ok_move, new_tab, move_err = pcall(function()
 		return cx.layout:move_to_new_tab(first, session_id, { focus = false })
 	end)
 	if not ok_move or not new_tab then
-		return
+		tern.log.warn("workspaces-sidebar: move_to_new_tab failed", tostring(move_err or new_tab))
+		if switched then restore_session() end
+		return false, tostring(move_err or new_tab or "move failed")
 	end
-	for _, p in panes do
-		pcall(function()
-			cx.layout:move_to_tab(p, new_tab, { focus = false })
-		end)
-	end
-	-- Close what is left of the source tab (the sidebar pane); a moved-away tab is gone.
-	pcall(function()
-		layout_mod.close_tab(cx, tab_id)
-	end)
-	-- Land on the destination when the user was looking at the source session, so the
-	-- moved tab is in front of them; when they dragged from a background workspace, put
-	-- them back on the session they were already viewing.
-	local back_to = if cur.id == src_session then session_id else cur.id
-	pcall(function() cx.sessions:switch(back_to) end)
-end
 
+	for _, p in panes do
+		local ok_fold, folded, fold_err = pcall(function()
+			return cx.layout:move_to_tab(p, new_tab, { focus = false })
+		end)
+		if not ok_fold or not folded then
+			-- Fallback: give the block a tab of its own in the target session instead of
+			-- letting the cleanup below close it.
+			local ok_alone, alt_tab, alt_err = pcall(function()
+				return cx.layout:move_to_new_tab(p, session_id, { focus = false })
+			end)
+			tern.log.warn(
+				"workspaces-sidebar: move_to_tab failed",
+				tostring(fold_err or folded),
+				"fallback=" .. tostring(ok_alone and alt_tab ~= nil) .. " " .. tostring(alt_err)
+			)
+		end
+	end
+
+	-- Close the leftover source tab only when nothing but our rail(s) remain in it.
+	local after = cx.session:layout(tab_id)
+	local foreign_left = false
+	if after and after.root then
+		local function scan(t: TabTree?)
+			if not t then return end
+			if t.pane and not model.is_mine(cx, t.pane) then
+				foreign_left = true
+			end
+			scan(t[1])
+			scan(t[2])
+		end
+		scan(after.root)
+		if not foreign_left then
+			pcall(function()
+				layout_mod.close_tab(cx, tab_id)
+			end)
+		end
+	end
+
+	restore_session()
+	if foreign_left then
+		return false, "some blocks stayed behind"
+	end
+	return true
+end
 local function pick_move_target(cx: WindowCx, tab_id: number)
 	local cur_id = cx.sessions:current().id
 	local items: { PickItem } = {}
@@ -728,6 +763,16 @@ for i = 1, 9 do
 	tern.bind("cmd+alt+" .. i, "plugin.workspaces-sidebar.goto_ws_" .. i)
 end
 
+-- Esc cancels move mode (guarded: only acts when moving_tab is set)
+tern.bind("esc", function(cx: WindowCx)
+	if tern.kv.get("moving_tab") then
+		tern.kv.set("moving_tab", nil)
+		cx:toast("info", "Move cancelled")
+		last_fp = nil
+		refresh(cx)
+	end
+end)
+
 
 -- Attention jump command
 tern.command({
@@ -874,7 +919,6 @@ tern.command({
 	id = "move_tab_up",
 	title = "Workspaces: move active tab up",
 	icon = "sidebar",
-	keys = { "cmd+alt+shift+up" },
 	run = function(cx)
 		shift_tab(cx, -1)
 	end,
@@ -883,7 +927,6 @@ tern.command({
 	id = "move_tab_down",
 	title = "Workspaces: move active tab down",
 	icon = "sidebar",
-	keys = { "cmd+alt+shift+down" },
 	run = function(cx)
 		shift_tab(cx, 1)
 	end,
@@ -1094,6 +1137,14 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 	local cur_tab = if cur_focused then cx.session:tab_of(cur_focused) else nil
 	local cur_term = if cur_tab then layout_mod.find_tab_terminal(cx, model.is_mine, cur_tab) else nil
 
+	-- Cancel move mode via badge click
+	if kind == "cancel_move" then
+		tern.kv.set("moving_tab", nil)
+		last_fp = nil
+		refresh(cx)
+		return true
+	end
+
 	-- Modifier-click reorder on tab rows (drag-free alternative)
 	-- shift-click tab row = move up, alt-click = move down
 	if kind == "tab" and n and ev.mods then
@@ -1178,6 +1229,19 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 			if t.id == n then
 				cx.layout:order_tab(n, t.position + 1)
 				break
+			end
+		end
+	elseif kind == "move" and n then
+		-- Enter move mode for this tab
+		tern.kv.set("moving_tab", n)
+		cx:toast("info", "Pick a workspace to move this tab to")
+	elseif kind == "movehere" and n then
+		local moving = tern.kv.get("moving_tab")
+		if moving then
+			local moved, mferr = move_tab_to_session(cx, moving, n)
+			tern.kv.set("moving_tab", nil)
+			if not moved and mferr then
+				cx:toast("error", "Move failed", mferr)
 			end
 		end
 	elseif kind == "ren" and n then

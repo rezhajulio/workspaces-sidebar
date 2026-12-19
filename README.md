@@ -39,7 +39,7 @@ Each workspace folds with its chevron. A collapsed workspace shows its tab count
 
 Tabs can carry color tags. Click the color badge to cycle through Tern's native tab colors: blue, green, yellow, orange, red, purple, teal, pink. Tags persist across restarts.
 
-To move a tab to another workspace, run `Workspaces: move tab to workspace...` from the command palette to pick a target via fuzzy picker. To reorder inside a workspace, shift-click a tab row to move it up or alt-click to move it down; the palette also has `Workspaces: move active tab up` / `down` (`Cmd+Alt+Shift+↑/↓`).
+To move a tab to another workspace, click its `⇥` badge, then click `Move here` on the target header (`Esc` cancels), or run `Workspaces: move tab to workspace...` from the command palette. To reorder inside a workspace, shift-click a tab row to move it up or alt-click to move it down; the palette also has `Workspaces: move active tab up` / `down`.
 ### Creating and closing
 
 The `+` on a workspace header opens a new tab in that workspace's directory. `+ Workspace` at the bottom creates a session named after your current folder and opens it there. If the name is taken, it dedups.
@@ -89,12 +89,14 @@ Palette commands and keyboard shortcuts:
 | `Workspaces: new` | — | Create and seed a new workspace from current directory |
 | `Workspaces: rename workspace` | — | Prompt to rename the active workspace |
 | `Workspaces: move tab to workspace...` | — | Pick a target workspace for the focused tab |
+| `Workspaces: move active tab up` | — | Move the focused tab one position earlier in its workspace |
+| `Workspaces: move active tab down` | — | Move the focused tab one position later in its workspace |
 | `Workspaces: cycle active tab color` | — | Cycle through the 8 native tab colors on focused tab |
 | `Workspaces: toggle path style (smart / fish)` | — | Switch between smart basename and fish abbreviated paths |
 | `Workspaces: toggle color tags` | — | Show or hide colored dot indicators on tabs |
 | `Workspaces: toggle color tag labels` | — | Show or hide textual color names |
 | `Workspaces: toggle auto-close empty tabs` | — | Toggle whether Ctrl+D shell exit auto-closes the tab |
-| `Workspaces: toggle action buttons` | — | Show or hide interactive action buttons (+, ✎, 🔒, ✕) |
+| `Workspaces: toggle action buttons` | — | Show or hide interactive action buttons (+, ✎, 🔒, ⇥, ✕) |
 
 Mouse actions on the sidebar:
 
@@ -110,7 +112,7 @@ Mouse actions on the sidebar:
 | Close workspace | Click `✕` on workspace header (unlocked only) |
 | Lock / unlock workspace | Click `🔒` / `🔓` icon |
 | Cycle tab color tag | Click the color indicator circle |
-| Move tab between workspaces | Command palette: `Workspaces: move tab to workspace...` |
+| Move tab between workspaces | Click `⇥` badge, then `Move here` on target (or run `Workspaces: move tab to workspace...` from the command palette) |
 | Reorder tab in workspace | `Shift`-click row to move up, `Alt`-click to move down |
 | Toggle sidebar | Click the workspace name segment in the status line |
 | Stack block under rail | Press `Shift+Cmd+D` or drag block under the rail |
@@ -126,7 +128,7 @@ Settings are persisted across Tern restarts via `tern.kv`:
 | `color_labels_enabled` | `false` | Show textual color tag labels beside glyphs |
 | `auto_close_empty_tabs` | `true` | Auto-close orphaned tab when shell exits (Ctrl+D) |
 | `pinned` | `true` | Pinned sidebar rail visibility |
-| `action_buttons_enabled` | `true` | Show or hide action buttons (+, ✎, 🔒, ✕) |
+| `action_buttons_enabled` | `true` | Show or hide action buttons (+, ✎, 🔒, ⇥, ✕) |
 | `sidebar_ratio` | dynamic | Divider width ratio, synced across tabs on drag |
 
 The plugin also registers a top-bar **Workspaces** widget (Tern 0.9.35+) showing the current workspace and its tab count; click it to toggle the sidebar. Its hover card lists every workspace with a tab-count meter and, with up to six workspaces, a segmented tabs row for one-click switching (Tern 0.9.61+).
