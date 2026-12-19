@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.4.0] - 2026-12-20
+
+### Features
+- **architecture**: migrate the sidebar from one `tern.canvas` pane per tab to Tern 0.9.61's native window-level `sidebar.panel` mount (`tern.ui.mount` + `[ui.sidebar]` `ui.luau` bundle + `sidebar.css`). Native drag-and-drop reorder (`ui.drag` payload), context/row actions, motion, and the shared sidebar across tab switches come with the mount. Removes `view.luau` canvas rendering, per-tab mounting, ratio sync and ghost-tab cleanup
+
 ## [0.3.4] - 2026-12-20
 
 ### Features

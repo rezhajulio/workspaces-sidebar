@@ -141,7 +141,7 @@ Background alerts and waiting agents post an OS notification via `cx.notify` whe
 
 ## How it works, and what it can't do
 
-Tern's Luau API has no window-level sidebar surface. So the plugin mounts one canvas pane per tab and keeps their widths in sync. It looks and feels like one sidebar. Under the hood it is many.
+The plugin mounts one native Tern window sidebar (`sidebar.panel` slot, `tern.ui.mount` + `[ui.sidebar]` bundle in `ui.luau`), so tab switches never rebuild it and there is one sidebar per window instead of one canvas pane per tab.
 
 Updates are event-driven: shell directory changes (`cwd`), command lifecycle (`command_started`/`command_finished`), agent status transitions (`agent_state`/`agent_finished`), and session teardown (`session_ended`) trigger debounced redraws within 30ms, backed by a 250ms polling loop for asynchronous state.
 

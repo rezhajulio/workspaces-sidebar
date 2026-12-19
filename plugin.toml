@@ -1,7 +1,7 @@
 schema = 1
 id = "workspaces-sidebar"
 name = "Workspaces Sidebar"
-version = "0.3.4"
+version = "0.4.0"
 description = "Sidebar listing sessions (workspaces) and their tabs; click to switch."
 icon = "sidebar"
 window = "window.luau"
