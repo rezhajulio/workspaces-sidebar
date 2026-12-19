@@ -1,101 +1,286 @@
 --!strict
--- Pinned Workspaces Sidebar for Tern — wiring only.
--- Logic lives in format.luau / model.luau / layout.luau / view.luau.
--- In Tern, canvas panes belong to a tab split tree; this plugin mounts the sidebar
--- canvas on the left of the active tab, syncs widths across tabs, and lists
--- sessions (= workspaces) with their tabs, badges and controls.
+-- Pinned Workspaces Sidebar for Tern — native `sidebar.panel` window mount.
+-- The window half builds a serializable model snapshot and pushes it to the
+-- `[ui.sidebar]` bundle; the bundle renders headers/rows, handles clicks,
+-- context menus and drag/drop, and forwards semantic actions back here.
 
 local format = require("./format")
 local model = require("./model")
 local layout_mod = require("./layout")
-local view_mod = require("./view")
 
-local TITLE = "Workspaces"
+local MOUNT_ID = "workspaces"
+local UI_ENTRY = "sidebar"
+local SLOT = "sidebar.panel"
 local HOME = tern.getenv("HOME") or ""
-local opening = false
+local mounted = false
 local last_fp: string?
-local pane_fp: { [number]: string } = {}
-local last_view: Node? = nil
-local tab_opening_times: { [number]: number } = {}
--- True while this plugin moves dividers itself; ratio writes are then ignored, not user intent.
-local syncing_ratios = false
+local last_mount_error: string?
 
+-- Forward declaration; assigned after the workspace/tab helpers below.
+local handle_action: ((cx: WindowCx, act: string) -> boolean?)? = nil
 
-local function mine(cx: WindowCx): { number }
-	return model.mine(cx)
+local TAB_COLORS: { TabColor } = {
+	"blue", "green", "yellow", "orange", "red", "purple", "teal", "pink"
+}
+
+local function next_tab_color(cur: TabColor?): TabColor?
+	if not cur then
+		return "blue"
+	end
+	for i, c in TAB_COLORS do
+		if c == cur then
+			if i < #TAB_COLORS then
+				return TAB_COLORS[i + 1]
+			else
+				return nil
+			end
+		end
+	end
+	return "blue"
+end
+
+local function build_snapshot(cx: WindowCx): (any, string)
+	local tabs = cx.session:tabs()
+	local sessions = cx.sessions:list()
+	local focused = cx.session:focused()
+	local current_tab_id = if focused then cx.session:tab_of(focused) else nil
+	local tab_flags = model.collect_tab_flags(cx)
+
+	local ok_hosts, hosts = pcall(function() return cx.hosts:list() end)
+	local host_names: { [number]: string } = {}
+	local host_count = 0
+	if ok_hosts and hosts then
+		host_count = #hosts
+		for _, h in hosts do
+			host_names[h.id] = h.name
+		end
+	end
+
+	local parked: { PaneInfo } = {}
+	local ok_p, panes = pcall(function() return cx.session:panes() end)
+	if ok_p and panes then
+		for _, p in panes do
+			if p.parked and not model.is_mine(cx, p.pane) then
+				table.insert(parked, p)
+			end
+		end
+	end
+
+	local moving_tab = tern.kv.get("moving_tab")
+	local in_move_mode = moving_tab ~= nil
+	local show_buttons = tern.kv.get("action_buttons_enabled") ~= false
+	local show_tags = tern.kv.get("color_tags_enabled") ~= false
+	local show_labels = tern.kv.get("color_labels_enabled") == true
+
+	local parts: { string } = {
+		"mv:" .. tostring(moving_tab or 0),
+		"btn:" .. (if show_buttons then "1" else "0"),
+		"tag:" .. (if show_tags then "1" else "0"),
+		"lbl:" .. (if show_labels then "1" else "0"),
+		"hosts:" .. host_count,
+		"focus:" .. tostring(current_tab_id or 0),
+	}
+
+	local current_session_id: number? = nil
+	local snap_sessions: { any } = {}
+	for _, s in sessions do
+		if s.current then
+			current_session_id = s.id
+		end
+		local collapsed = model.is_session_collapsed(s.id, s.current)
+		local tab_count, ws_busy, ws_waiting, ws_alert = 0, 0, 0, 0
+		for _, t in tabs do
+			if t.session == s.id then
+				tab_count += 1
+				local f = tab_flags[t.id]
+				if f then
+					if f.busy then ws_busy += 1 end
+					if f.waiting then ws_waiting += 1 end
+					if f.alert then ws_alert += 1 end
+				end
+			end
+		end
+		local host_name = if host_count > 1 then host_names[s.host] else nil
+		table.insert(snap_sessions, {
+			id = s.id,
+			name = s.name,
+			current = s.current,
+			locked = s.locked,
+			collapsed = collapsed,
+			host_name = host_name,
+			tab_count = tab_count,
+			busy = ws_busy,
+			waiting = ws_waiting,
+			alert = ws_alert,
+		})
+		table.insert(
+			parts,
+			"s"
+				.. s.id
+				.. ":"
+				.. (if s.current then "1" else "0")
+				.. ":"
+				.. (if s.locked then "L" else "U")
+				.. ":"
+				.. (if collapsed then "C" else "E")
+				.. ":"
+				.. s.name
+				.. ":"
+				.. tab_count
+				.. ":"
+				.. (host_name or "")
+				.. ":"
+				.. ws_busy
+				.. ":"
+				.. ws_waiting
+				.. ":"
+				.. ws_alert
+		)
+	end
+
+	local snap_tabs: { any } = {}
+	for _, t in tabs do
+		local tf = tab_flags[t.id]
+		local color = t.color or tern.kv.get("tab_color_" .. t.id)
+		local display = format.tab_display_name(t, cx)
+		table.insert(snap_tabs, {
+			id = t.id,
+			session = t.session,
+			name = display,
+			color = color,
+			active = t.id == current_tab_id,
+			busy = tf ~= nil and tf.busy or false,
+			waiting = tf ~= nil and tf.waiting or false,
+			alert = tf ~= nil and tf.alert or false,
+			is_agent = tf ~= nil and tf.is_agent or false,
+		})
+		local flag_str = ""
+		if tf then
+			flag_str = (if tf.busy then "B" else "") .. (if tf.waiting then "W" else "") .. (if tf.alert then "A" else "")
+		end
+		table.insert(
+			parts,
+			"t"
+				.. t.id
+				.. ":"
+				.. t.session
+				.. ":"
+				.. (color or "")
+				.. ":"
+				.. flag_str
+				.. ":"
+				.. (if t.id == current_tab_id then "1" else "0")
+				.. ":"
+				.. display
+				.. ":"
+				.. (t.cwd or "")
+		)
+	end
+
+	local snap_parked: { any } = {}
+	for _, p in parked do
+		local title = if p.title and p.title ~= "" then p.title else ("pane " .. p.pane)
+		table.insert(snap_parked, { pane = p.pane, title = title })
+		table.insert(parts, "p" .. p.pane .. ":" .. title)
+	end
+
+	local snapshot = {
+		current = current_session_id,
+		sessions = snap_sessions,
+		tabs = snap_tabs,
+		parked = snap_parked,
+		host_count = host_count,
+		moving_tab = moving_tab,
+		in_move_mode = in_move_mode,
+		show_buttons = show_buttons,
+		show_tags = show_tags,
+		show_labels = show_labels,
+	}
+	return snapshot, table.concat(parts, "|")
+end
+
+local function mount_event(ev: any, cx: WindowCx?)
+	if not handle_action or not cx then
+		return
+	end
+	if ev.ev ~= "action" then
+		return
+	end
+	local ok, err = pcall(handle_action, cx, ev.value or "")
+	if not ok then
+		tern.log.warn("workspaces-sidebar: action failed", tostring(err))
+	end
 end
 
 local refresh_scheduled = false
 
-local function refresh(cx: WindowCx)
-	local panes = mine(cx)
-	if #panes == 0 then
-		return
-	end
-	local fp = view_mod.fingerprint(cx)
-	local focused = cx.session:focused()
-	local active_tab = if focused then cx.session:tab_of(focused) else nil
-	local active_pane: number? = nil
-	if active_tab then
-		for _, p in panes do
-			if cx.session:tab_of(p) == active_tab then
-				active_pane = p
-				break
-			end
+local function sync_mount(cx: WindowCx)
+	if tern.kv.get("pinned") == false then
+		if mounted then
+			pcall(tern.ui.unmount, MOUNT_ID)
+			mounted = false
+			last_fp = nil
 		end
-	end
-
-	-- If global fingerprint changed, generate new view tree once
-	if fp ~= last_fp or not last_view then
-		last_fp = fp
-		local ok, v = pcall(view_mod.build, cx)
-		if ok and v then
-			last_view = v
-		end
-	end
-
-	if not last_view then
 		return
 	end
 
-	-- Update active pane immediately if stale
-	if active_pane and pane_fp[active_pane] ~= fp then
-		-- A pane can close between `mine` and here; a raise would abandon the rest of the pass.
-		local ok = pcall(function()
-			cx.canvas:set(active_pane, { view = last_view })
+	model.restore_tab_colors(cx)
+	local snapshot, fp = build_snapshot(cx)
+
+	if not mounted then
+		local ok, err = pcall(function()
+			tern.ui.mount(MOUNT_ID, {
+				ui = UI_ENTRY,
+				slot = SLOT,
+				model = snapshot,
+				event = function(ev, ecx)
+					mount_event(ev, ecx)
+				end,
+				closed = function(reason, cerr, _ecx)
+					mounted = false
+					last_fp = nil
+					if reason == "failed" then
+						tern.log.warn("workspaces-sidebar: mount failed", tostring(cerr))
+					end
+				end,
+			})
 		end)
 		if ok then
-			pane_fp[active_pane] = fp
+			mounted = true
+			last_fp = fp
+			last_mount_error = nil
 		else
-			pane_fp[active_pane] = nil
-		end
-	end
-
-	-- Update at most 2 stale background panes per cycle to stay well under budget
-	local bg_updated = 0
-	for _, p in panes do
-		if p ~= active_pane and pane_fp[p] ~= fp then
-			local ok = pcall(function()
-				cx.canvas:set(p, { view = last_view })
-			end)
-			pane_fp[p] = if ok then fp else nil
-			bg_updated += 1
-			if bg_updated >= 2 then
-				break
+			local msg = tostring(err)
+			if msg ~= last_mount_error then
+				last_mount_error = msg
+				tern.log.warn("workspaces-sidebar: mount failed", msg)
 			end
 		end
+		return
 	end
+
+	if fp ~= last_fp then
+		local ok, err = pcall(tern.ui.update, MOUNT_ID, snapshot)
+		if ok then
+			last_fp = fp
+		else
+			local msg = tostring(err)
+			if msg ~= last_mount_error then
+				last_mount_error = msg
+				tern.log.warn("workspaces-sidebar: update failed", msg)
+			end
+			-- The mount may have been dropped (e.g. another window event); retry next pass.
+			mounted = false
+			last_fp = nil
+		end
+	end
+end
+
+local function refresh(cx: WindowCx)
+	pcall(sync_mount, cx)
 end
 
 local ensure_pinned: (cx: WindowCx) -> ()
-
--- Sizes a tab's sidebar without letting the echo of our own divider moves register as a drag.
-local function snap_to_target(cx: WindowCx, pane: number, tab_id: number, target: number)
-	local was_syncing = syncing_ratios
-	syncing_ratios = true
-	layout_mod.match_ratio(cx, model.is_mine, pane, tab_id, target)
-	syncing_ratios = was_syncing
-end
 
 local function schedule_refresh()
 	if refresh_scheduled then
@@ -112,124 +297,19 @@ local function schedule_refresh()
 	end)
 end
 
-
-local function open(cx: WindowCx, tab_id: number, focus: boolean)
-	if opening then
-		return
-	end
-	local now = tern.now()
-	local last_time = tab_opening_times[tab_id]
-	if last_time and (now - last_time) < 1200 then
-		return
-	end
-	tab_opening_times[tab_id] = now
-
-	opening = true
-	pcall(function()
-		local focused = cx.session:focused()
-		local active_tab = if focused then cx.session:tab_of(focused) else nil
-		-- Split target: the tab's own terminal; else the focused pane when this is the active tab.
-		local split_target = layout_mod.find_tab_terminal(cx, model.is_mine, tab_id)
-			or (if active_tab == tab_id then focused else nil)
-		local dir: Dir? = if split_target then "left" else nil
-		local want = layout_mod.target_ratio()
-		-- Native placement (0.9.8): opens left of target at the saved width, no move/resize hops.
-		local pane, _err = cx.canvas:open({
-			title = TITLE,
-			about = "Workspaces Sidebar. Click workspace to switch, tab to focus, ✎ to rename, ✕ to close.",
-			view = view_mod.build(cx),
-			how = "beside",
-			focus = focus,
-			target = split_target,
-			dir = dir,
-			ratio = if split_target then want else nil,
-		})
-		if not pane then
-			return
-		end
-		model.invalidate()
-
-		local l = cx.session:layout(tab_id)
-		local root = if l then l.root else nil
-		local placed = split_target ~= nil and root ~= nil and layout_mod.is_in_left_rail(root, pane)
-		if placed and root then
-			-- Record the opened ratio so focus/ensure_pinned don't read it as a user drag;
-			-- snap only if Tern clamped it away from the saved width.
-			local cur = root.ratio
-			if cur then
-				layout_mod.set_known_ratio(tab_id, cur)
-				if math.abs(cur - want) > 0.015 then
-					snap_to_target(cx, pane, tab_id, want)
-				end
-			end
-		elseif split_target and active_tab == tab_id then
-			cx.layout:move(pane, split_target, "left", { focus = false })
-			snap_to_target(cx, pane, tab_id, want)
-		elseif cx.session:tab_of(pane) ~= tab_id then
-			cx.layout:move_to_tab(pane, tab_id, { focus = false })
-		end
-	end)
-	opening = false
-end
-
--- Ensures active tab in shown workspace has the sidebar mounted and synced
--- `pinned` is unset on a fresh install; only an explicit `false` hides the rail.
+-- `pinned` is unset on a fresh install; only an explicit `false` hides the panel.
 function ensure_pinned(cx: WindowCx)
 	if tern.kv.get("pinned") == false then
+		if mounted then
+			pcall(tern.ui.unmount, MOUNT_ID)
+			mounted = false
+			last_fp = nil
+		end
 		return
 	end
-	model.restore_tab_colors(cx)
-	local cur_session = cx.sessions:current().id
-	local tr = layout_mod.target_ratio()
-	local focused = cx.session:focused()
-	local active_tab = if focused then cx.session:tab_of(focused) else nil
-
-	-- Fallback if focused is nil: pick first tab in current session and focus its terminal
-	if not active_tab then
-		for _, t in cx.session:tabs() do
-			if t.session == cur_session then
-				active_tab = t.id
-				local term = layout_mod.find_tab_terminal(cx, model.is_mine, t.id)
-				if term then
-					cx.layout:focus(term)
-				end
-				break
-			end
-		end
-	end
-
-	if active_tab then
-		local has, pane = model.tab_has_sidebar(cx, active_tab)
-		if not has then
-			open(cx, active_tab, false)
-		elseif pane then
-			local l = cx.session:layout(active_tab)
-			if l and l.root and l.root.ratio then
-				-- Reposition sidebar to left if not already in the left rail
-				if not layout_mod.is_in_left_rail(l.root, pane) then
-					local target = layout_mod.find_tab_terminal(cx, model.is_mine, active_tab)
-					if target then
-						cx.layout:move(pane, target, "left", { focus = false })
-						model.invalidate()
-						-- The move rebuilds the split tree: read the fresh ratio, not the old one.
-						l = cx.session:layout(active_tab) or l
-					end
-				end
-				local cur_r = l.root.ratio
-				local prev_known = layout_mod.known_ratio(active_tab)
-				if prev_known and math.abs(cur_r - prev_known) > 0.015 then
-					-- Manual divider drag detection: a ratio change since the last focus.
-					local recorded = layout_mod.record_ratio(cur_r)
-					if recorded then
-						tr = recorded
-					end
-				end
-				layout_mod.set_known_ratio(active_tab, cur_r)
-				if math.abs(cur_r - tr) > 0.015 then
-					snap_to_target(cx, pane, active_tab, tr)
-				end
-			end
-		end
+	local ok, err = pcall(sync_mount, cx)
+	if not ok then
+		tern.log.warn("workspaces-sidebar: ensure_pinned failed", tostring(err))
 	end
 end
 
@@ -269,7 +349,7 @@ end
 -- Moves a whole tab (every block plus its splits) into another session as ONE tab.
 -- Never closes the source tab while a non-sidebar block is still in it: a failed fold used to
 -- destroy that block when the leftover source tab was closed.
-local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: number): (boolean, string?)
+local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: number): (boolean, string?, number?)
 	local ok_cur, cur = pcall(function() return cx.sessions:current() end)
 	if not ok_cur or not cur then
 		return false, "no current workspace"
@@ -375,7 +455,7 @@ local function move_tab_to_session(cx: WindowCx, tab_id: number, session_id: num
 		return false, "some blocks stayed behind"
 	end
 	restore_session()
-	return true
+	return true, nil, new_tab
 end
 local function pick_move_target(cx: WindowCx, tab_id: number)
 	local cur_id = cx.sessions:current().id
@@ -502,19 +582,18 @@ tern.command({
 	icon = "sidebar",
 	keys = { "cmd+alt+shift+b" },
 	run = function(cx)
-		local panes = mine(cx)
-		if tern.kv.get("pinned") ~= false or #panes > 0 then
+		if tern.kv.get("pinned") ~= false then
 			tern.kv.set("pinned", false)
-			for _, p in panes do
-				pcall(function()
-					cx.layout:close(p)
-				end)
+			if mounted then
+				pcall(tern.ui.unmount, MOUNT_ID)
+				mounted = false
 			end
+			last_fp = nil
 			model.invalidate()
 		else
 			tern.kv.set("pinned", true)
-			opening = false
 			last_fp = nil
+			model.invalidate()
 			ensure_pinned(cx)
 			refresh(cx)
 		end
@@ -556,7 +635,7 @@ tern.command({
 					break
 				end
 			end
-			local next_c = view_mod.next_tab_color(cur_color)
+			local next_c = next_tab_color(cur_color)
 			-- Tern 0.9.40 raises on an unknown tab; it may close between the draw and the action.
 			local ok = pcall(function()
 				cx.layout:color_tab(tab_id, next_c)
@@ -775,6 +854,280 @@ local function rename_workspace(cx: WindowCx, session_id: number)
 		last_fp = nil
 		pcall(refresh, ncx)
 	end)
+end
+
+local function rename_tab(cx: WindowCx, tab_id: number)
+	local cur_name: string? = nil
+	for _, t in cx.session:tabs() do
+		if t.id == tab_id then
+			cur_name = t.name
+			break
+		end
+	end
+	cx:prompt({
+		value = cur_name or "",
+		placeholder = "Tab name (empty restores default)",
+		action = "rename",
+	}):next(function(name: string?, err: string?, ncx: WindowCx?)
+		if not ncx then
+			return false
+		end
+		if err or name == nil then
+			return false
+		end
+		local trimmed = string.match(name, "^%s*(.-)%s*$") or name
+		local ok = pcall(function()
+			ncx.layout:name_tab(tab_id, if trimmed == "" then nil else trimmed)
+		end)
+		if ok then
+			last_fp = nil
+			pcall(refresh, ncx)
+		else
+			ncx:toast("error", "Rename failed")
+		end
+		return true
+	end)
+end
+
+local function session_tabs_sorted(cx: WindowCx, session_id: number): { TabInfo }
+	local list: { TabInfo } = {}
+	for _, t in cx.session:tabs() do
+		if t.session == session_id then
+			table.insert(list, t)
+		end
+	end
+	table.sort(list, function(a: TabInfo, b: TabInfo) return a.position < b.position end)
+	return list
+end
+
+-- One-based session position to insert before `before_id`, ignoring `exclude_id`.
+local function position_before(cx: WindowCx, session_id: number, before_id: number, exclude_id: number): number
+	local list = session_tabs_sorted(cx, session_id)
+	local pos = 0
+	for _, t in list do
+		if t.id ~= exclude_id then
+			if before_id ~= 0 and t.id == before_id then
+				return pos + 1
+			end
+			pos += 1
+		end
+	end
+	return pos + 1
+end
+
+handle_action = function(cx: WindowCx, act: string): boolean?
+	local kind, rest = string.match(act, "^([%a_]+):?(.*)$")
+	if not kind then
+		return nil
+	end
+	local nums: { number } = {}
+	for n in string.gmatch(rest or "", "%d+") do
+		table.insert(nums, tonumber(n) :: number)
+	end
+	local function finish()
+		model.invalidate()
+		last_fp = nil
+		pcall(refresh, cx)
+	end
+
+	if kind == "cancel_move" then
+		if tern.kv.get("moving_tab") ~= nil then
+			tern.kv.set("moving_tab", nil)
+			cx:toast("info", "Move cancelled")
+			finish()
+		end
+		return true
+	elseif kind == "new_ws" then
+		local cwd, name = current_context(cx)
+		cx.sessions:create({ name = name, cwd = cwd })
+		finish()
+		return true
+	elseif kind == "switch_ws" and nums[1] then
+		cx.sessions:switch(nums[1])
+		finish()
+		return true
+	elseif kind == "switch_tab" and nums[1] then
+		local tab_id = nums[1]
+		local target_tab: TabInfo? = nil
+		for _, t in cx.session:tabs() do
+			if t.id == tab_id then
+				target_tab = t
+				break
+			end
+		end
+		if target_tab then
+			local cur_s = cx.sessions:current().id
+			if target_tab.session ~= cur_s then
+				cx.sessions:switch(target_tab.session)
+			end
+			local dest = layout_mod.find_tab_terminal(cx, model.is_mine, tab_id) or target_tab.pane
+			if dest then
+				cx.layout:focus(dest)
+			end
+			finish()
+		end
+		return true
+	elseif kind == "fold" and nums[1] then
+		local sid = nums[1]
+		local cur_s = cx.sessions:current().id
+		local is_curr = (sid == cur_s)
+		local cur_collapsed = model.is_session_collapsed(sid, is_curr)
+		tern.kv.set("fold_" .. sid, not cur_collapsed)
+		finish()
+		return true
+	elseif kind == "new_tab" and nums[1] then
+		local sid = nums[1]
+		local cur_s = cx.sessions:current().id
+		if sid ~= cur_s then
+			cx.sessions:switch(sid)
+		end
+		local cwd = get_session_cwd(cx, sid)
+		cx.layout:new_tab({ cwd = cwd }, { focus = true })
+		finish()
+		return true
+	elseif kind == "close_ws" and nums[1] then
+		local sid = nums[1]
+		for _, s in cx.sessions:list() do
+			if s.id == sid and not s.locked then
+				cx.sessions:close(sid)
+				break
+			end
+		end
+		finish()
+		return true
+	elseif kind == "rename_ws" and nums[1] then
+		rename_workspace(cx, nums[1])
+		return true
+	elseif kind == "lock_ws" and nums[1] then
+		local sid = nums[1]
+		for _, s in cx.sessions:list() do
+			if s.id == sid then
+				if s.locked then
+					cx.sessions:unlock(sid)
+					cx:toast("info", s.name .. " unlocked")
+				else
+					cx.sessions:lock(sid)
+					cx:toast("info", s.name .. " locked")
+				end
+				break
+			end
+		end
+		finish()
+		return true
+	elseif kind == "close_tab" and nums[1] then
+		layout_mod.close_tab(cx, nums[1])
+		finish()
+		return true
+	elseif kind == "rename_tab" and nums[1] then
+		rename_tab(cx, nums[1])
+		return true
+	elseif kind == "color_tab" and nums[1] then
+		local tab_id = nums[1]
+		local cur_c: TabColor? = nil
+		for _, t in cx.session:tabs() do
+			if t.id == tab_id then
+				cur_c = t.color or tern.kv.get("tab_color_" .. tab_id)
+				break
+			end
+		end
+		local next_c = next_tab_color(cur_c)
+		local ok = pcall(function()
+			cx.layout:color_tab(tab_id, next_c)
+		end)
+		if ok then
+			tern.kv.set("tab_color_" .. tab_id, next_c)
+		end
+		finish()
+		return true
+	elseif kind == "move_tab" and nums[1] then
+		tern.kv.set("moving_tab", nums[1])
+		cx:toast("info", "Pick a workspace to move this tab to")
+		finish()
+		return true
+	elseif kind == "move_here" and nums[1] then
+		local moving = tern.kv.get("moving_tab")
+		if moving then
+			local moved, mferr = move_tab_to_session(cx, moving, nums[1])
+			tern.kv.set("moving_tab", nil)
+			if not moved and mferr then
+				cx:toast("error", "Move failed", mferr)
+			end
+			finish()
+		end
+		return true
+	elseif kind == "order_tab" and nums[1] and nums[2] then
+		local ok_order, order_err = pcall(function()
+			cx.layout:order_tab(nums[1], nums[2])
+		end)
+		if not ok_order then
+			tern.log.warn("workspaces-sidebar: order_tab failed", tostring(order_err))
+		end
+		finish()
+		return true
+	elseif kind == "drop_tab" and nums[1] and nums[2] then
+		local tab_id, session_id = nums[1], nums[2]
+		local before_id = nums[3] or 0
+		local src: TabInfo? = nil
+		for _, t in cx.session:tabs() do
+			if t.id == tab_id then
+				src = t
+				break
+			end
+		end
+		if src then
+			if src.session == session_id then
+				if before_id ~= tab_id then
+					local target_pos = position_before(cx, session_id, before_id, tab_id)
+					if target_pos ~= src.position then
+						pcall(function()
+							cx.layout:order_tab(tab_id, target_pos)
+						end)
+					end
+				end
+			else
+				local moved, mferr, new_tab_id = move_tab_to_session(cx, tab_id, session_id)
+				if not moved then
+					if mferr then
+						cx:toast("error", "Move failed", mferr)
+					end
+				elseif new_tab_id and before_id ~= new_tab_id then
+					local target_pos = position_before(cx, session_id, before_id, new_tab_id)
+					pcall(function()
+						cx.layout:order_tab(new_tab_id, target_pos)
+					end)
+				end
+			end
+			finish()
+		end
+		return true
+	elseif kind == "drop_ws" and nums[1] and nums[2] then
+		local tab_id, session_id = nums[1], nums[2]
+		local src_session: number? = nil
+		for _, t in cx.session:tabs() do
+			if t.id == tab_id then
+				src_session = t.session
+				break
+			end
+		end
+		if src_session and src_session ~= session_id then
+			local moved, mferr = move_tab_to_session(cx, tab_id, session_id)
+			if not moved and mferr then
+				cx:toast("error", "Move failed", mferr)
+			end
+			finish()
+		end
+		return true
+	elseif kind == "unpark" and nums[1] then
+		local ok_un, unparked, unpark_err = pcall(function()
+			return cx.layout:unpark(nums[1])
+		end)
+		if not (ok_un and unparked) then
+			cx:toast("error", "Unpark failed", tostring(unpark_err or unparked))
+		end
+		finish()
+		return true
+	end
+	return nil
 end
 
 tern.command({
@@ -1171,205 +1524,24 @@ tern.on("widget_action", function(ev: WidgetActionEvent, cx: WindowCx): boolean?
 		cx:toast("info", "Workspace: " .. target.name)
 		return true
 	elseif ev.act == "toggle" then
-		local panes = mine(cx)
-		if tern.kv.get("pinned") ~= false or #panes > 0 then
+		if tern.kv.get("pinned") ~= false then
 			tern.kv.set("pinned", false)
-			for _, p in panes do
-				cx.layout:close(p)
+			if mounted then
+				pcall(tern.ui.unmount, MOUNT_ID)
+				mounted = false
 			end
 		else
 			tern.kv.set("pinned", true)
-			opening = false
-			last_fp = nil
-			pcall(ensure_pinned, cx)
-			pcall(refresh, cx)
 		end
+		last_fp = nil
 		model.invalidate()
+		pcall(ensure_pinned, cx)
+		pcall(refresh, cx)
 		pcall(update_widget, cx)
 		return true
 	end
 	return nil
 end)
-
-tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
-	if ev.owner ~= tern.plugin.id then
-		return nil
-	end
-	-- Action names may carry a payload after `=` (drag/drop), which the host may or may not split.
-	local act_raw = ev.act or ""
-	local act_name = string.match(act_raw, "^([^=]*)") or act_raw
-	local kind, id = string.match(act_name, "^([%a_]+):?(%d*)$")
-	local n = tonumber(id)
-
-
-	local cur_focused = cx.session:focused()
-	local cur_tab = if cur_focused then cx.session:tab_of(cur_focused) else nil
-	local cur_term = if cur_tab then layout_mod.find_tab_terminal(cx, model.is_mine, cur_tab) else nil
-
-	-- Cancel move mode via badge click
-	if kind == "cancel_move" then
-		tern.kv.set("moving_tab", nil)
-		last_fp = nil
-		refresh(cx)
-		return true
-	end
-
-	-- Modifier-click reorder on tab rows (drag-free alternative)
-	-- shift-click tab row = move up, alt-click = move down
-	if kind == "tab" and n and ev.mods then
-		local held: { [string]: boolean } = {}
-		for _, m in ev.mods do
-			held[m] = true
-		end
-		local my_pos: number? = nil
-		for _, t in cx.session:tabs() do
-			if t.id == n then
-				my_pos = t.position
-				break
-			end
-		end
-		if my_pos then
-			if held["shift"] and my_pos > 1 then
-				cx.layout:order_tab(n, my_pos - 1)
-				last_fp = nil
-				refresh(cx)
-				return true
-			elseif held["alt"] then
-				cx.layout:order_tab(n, my_pos + 1)
-				last_fp = nil
-				refresh(cx)
-				return true
-			end
-		end
-	end
-
-	if kind == "ws" and n then
-		local cur_s = cx.sessions:current().id
-		if n == cur_s then
-			-- Clicking the current workspace header folds/unfolds it; other headers switch.
-			local collapsed = model.is_session_collapsed(n, true)
-			tern.kv.set("fold_" .. n, not collapsed)
-		else
-			for _, s in cx.sessions:list() do
-				if s.id == n then
-					cx.sessions:switch(n)
-					break
-				end
-			end
-		end
-	elseif kind == "fold" and n then
-		local cur_s = cx.sessions:current().id
-		local is_curr = (n == cur_s)
-		local cur_collapsed = model.is_session_collapsed(n, is_curr)
-		tern.kv.set("fold_" .. n, not cur_collapsed)
-	elseif kind == "toggle_lock" and n then
-		-- Interactive lock toggle
-		for _, s in cx.sessions:list() do
-			if s.id == n then
-				if s.locked then
-					cx.sessions:unlock(n)
-					cx:toast("info", s.name .. " unlocked")
-				else
-					cx.sessions:lock(n)
-					cx:toast("info", s.name .. " locked")
-				end
-				break
-			end
-		end
-	elseif kind == "color_tab" and n then
-		-- Cycle and persist tab color tag
-		local cur_c: TabColor? = nil
-		for _, t in cx.session:tabs() do
-			if t.id == n then
-				cur_c = t.color or tern.kv.get("tab_color_" .. n)
-				break
-			end
-		end
-		local next_c = view_mod.next_tab_color(cur_c)
-		-- Tern 0.9.40 raises on an unknown tab; it may close between the draw and the click.
-		local ok = pcall(function()
-			cx.layout:color_tab(n, next_c)
-		end)
-		if ok then
-			tern.kv.set("tab_color_" .. n, next_c)
-		end
-	elseif kind == "move" and n then
-		-- Enter move mode for this tab
-		tern.kv.set("moving_tab", n)
-		cx:toast("info", "Pick a workspace to move this tab to")
-	elseif kind == "movehere" and n then
-		local moving = tern.kv.get("moving_tab")
-		if moving then
-			local moved, mferr = move_tab_to_session(cx, moving, n)
-			tern.kv.set("moving_tab", nil)
-			if not moved and mferr then
-				cx:toast("error", "Move failed", mferr)
-			end
-		end
-	elseif kind == "ren" and n then
-		rename_workspace(cx, n)
-	elseif kind == "close" and n then
-		for _, s in cx.sessions:list() do
-			if s.id == n and not s.locked then
-				cx.sessions:close(n)
-				break
-			end
-		end
-	elseif kind == "unpark" and n then
-		local ok_un, unparked, unpark_err = pcall(function()
-			return cx.layout:unpark(n)
-		end)
-		if not (ok_un and unparked) then
-			cx:toast("error", "Unpark failed", tostring(unpark_err or unparked))
-		end
-	elseif kind == "close_tab" and n then
-		layout_mod.close_tab(cx, n)
-	elseif kind == "new_tab" and n then
-		-- Create tab in designated workspace
-		local cur_s = cx.sessions:current().id
-		if n ~= cur_s then
-			cx.sessions:switch(n)
-		end
-		local cwd = get_session_cwd(cx, n)
-		cx.layout:new_tab({ cwd = cwd }, { focus = true })
-	elseif kind == "new" then
-		-- Smart workspace creation with context inheritance
-		local cwd, name = current_context(cx)
-		cx.sessions:create({ name = name, cwd = cwd })
-	elseif kind == "tab" and n then
-		local target_tab: TabInfo? = nil
-		for _, t in cx.session:tabs() do
-			if t.id == n then
-				target_tab = t
-				break
-			end
-		end
-
-		if target_tab then
-			local cur_s = cx.sessions:current().id
-			-- Restore the source tab's terminal before leaving, so the old tab is not left
-			-- focused on its sidebar canvas after a cross-workspace jump.
-			if cur_term then
-				cx.layout:focus(cur_term)
-			end
-			if target_tab.session ~= cur_s then
-				cx.sessions:switch(target_tab.session)
-			end
-			local dest_term = layout_mod.find_tab_terminal(cx, model.is_mine, n) or target_tab.pane
-			if dest_term then
-				cx.layout:focus(dest_term)
-			end
-		end
-	else
-		return nil
-	end
-
-	model.invalidate()
-	last_fp = nil
-	refresh(cx)
-	return true
-end)
-
 
 -- Background OS notifications: post once when a pane starts waiting or alerts (cx:notify is a
 -- no-op while Tern is active), clear the notification when the state ends.
@@ -1460,17 +1632,10 @@ tern.on("notification_action", function(ev: NotificationActionEvent, cx: WindowC
 end)
 
 -- Single cache lifetime per poll cycle; caches invalidated on any mutation
-local poll_counter = 0
-
 local function poll(cx: WindowCx?)
 	tern.timer(250, poll)
 	if cx then
-		poll_counter = (poll_counter + 1) % 4
 		model.invalidate()
-		if poll_counter == 0 then
-			pcall(model.auto_close_empty_tabs, cx)
-			pcall(model.deduplicate_sidebars, cx)
-		end
 		pcall(ensure_pinned, cx)
 
 		-- Update the chrome snapshot for the pure status formatter
@@ -1481,26 +1646,10 @@ local function poll(cx: WindowCx?)
 
 		pcall(update_widget, cx)
 		pcall(check_notifications, cx)
-		pcall(refresh, cx)
 	end
 end
 
 tern.timer(100, poll)
--- Prevent sidebar canvas from splitting horizontally; redirect split to main terminal
-tern.override("split_right", function(cx: WindowCx): boolean?
-	local focused = cx.session:focused()
-	if focused and model.is_mine(cx, focused) then
-		local active_tab = cx.session:tab_of(focused)
-		local term = if active_tab then layout_mod.find_tab_terminal(cx, model.is_mine, active_tab) else nil
-		if term then
-			cx.layout:focus(term)
-			cx.layout:split(term, "right", nil, { focus = true })
-		end
-		return true
-	end
-	return nil
-end)
-
 tern.on("cwd", function(_ev: CwdEvent, _cx: WindowCx)
 	schedule_refresh()
 end)
@@ -1541,9 +1690,7 @@ tern.on("window_start", function(cx: WindowCx)
 	pcall(update_widget, cx)
 end)
 
-tern.on("pane_closed", function(ev: PaneLifecycleEvent, cx: WindowCx)
-	pane_fp[ev.pane] = nil
-	pcall(model.auto_close_empty_tabs, cx)
+tern.on("pane_closed", function(_ev: PaneLifecycleEvent, cx: WindowCx)
 	last_fp = nil
 	model.invalidate()
 	pcall(refresh, cx)
@@ -1559,30 +1706,13 @@ end)
 tern.on("tab_closed", function(ev: TabEvent, cx: WindowCx)
 	-- Drop per-tab state so closed ids stop accumulating in kv and these tables.
 	tern.kv.set("tab_color_" .. ev.tab, nil)
-	tab_opening_times[ev.tab] = nil
-	layout_mod.forget_tab(ev.tab)
 	last_fp = nil
 	model.invalidate()
 	pcall(ensure_pinned, cx)
 	pcall(refresh, cx)
 end)
 
-tern.on("focus", function(ev: any, cx: WindowCx)
-	local tab_id = ev and ev.tab
-	if tab_id and not syncing_ratios then
-		local l = cx.session:layout(tab_id)
-		local has_sb, sb_pane = model.tab_has_sidebar(cx, tab_id)
-		if l and l.root and l.root.ratio and has_sb and sb_pane then
-			if layout_mod.is_in_left_rail(l.root, sb_pane) then
-				local cur_r = l.root.ratio
-				local prev_known = layout_mod.known_ratio(tab_id)
-				if prev_known and math.abs(cur_r - prev_known) > 0.015 then
-					layout_mod.record_ratio(cur_r)
-				end
-				layout_mod.set_known_ratio(tab_id, cur_r)
-			end
-		end
-	end
+tern.on("focus", function(_ev: any, _cx: WindowCx)
 	schedule_refresh()
 end)
 

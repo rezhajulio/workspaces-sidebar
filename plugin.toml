@@ -5,3 +5,7 @@ version = "0.3.4"
 description = "Sidebar listing sessions (workspaces) and their tabs; click to switch."
 icon = "sidebar"
 window = "window.luau"
+
+[ui.sidebar]
+entry = "ui.luau"
+styles = ["sidebar.css"]

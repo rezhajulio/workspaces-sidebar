@@ -1,0 +1,369 @@
+.wsp,
+.wsp * {
+	box-sizing: border-box;
+}
+
+.wsp {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	width: 100%;
+	min-width: 0;
+	max-height: 55vh;
+	padding: 6px;
+	overflow-y: auto;
+	font: 400 12px/1.35 var(--sans);
+	color: var(--t1);
+}
+
+.wsp button {
+	box-sizing: border-box;
+	appearance: none;
+	border: 0;
+	padding: 0;
+	margin: 0;
+	background: transparent;
+	font: inherit;
+	color: inherit;
+	text-align: inherit;
+	cursor: pointer;
+}
+
+.wsp button:focus-visible,
+.wsp [role='button']:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-border);
+}
+
+.wsp-hidden {
+	display: none !important;
+}
+
+.wsp-body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.ws {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.ws-head {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	min-width: 0;
+	min-height: 24px;
+	padding: 2px 4px;
+	border-radius: var(--r-chip);
+	color: var(--t2);
+	cursor: pointer;
+	user-select: none;
+}
+
+.ws-head:hover {
+	background: var(--fill-2);
+	color: var(--t1);
+}
+
+.ws-head[data-current='1'] {
+	background: var(--fill-1);
+	color: var(--t1);
+}
+
+.ws-head.drop-over {
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
+.ws-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+	pointer-events: none;
+}
+
+.ws-ico {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 20px;
+	height: 20px;
+	border-radius: var(--r-chip);
+	color: var(--t3);
+	pointer-events: auto;
+}
+
+.ws-ico:hover {
+	background: var(--fill-3);
+	color: var(--t1);
+}
+
+.ws-chev {
+	width: 16px;
+	height: 18px;
+}
+
+.ws-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	height: 16px;
+	min-width: 16px;
+	padding: 0 4px;
+	border-radius: var(--r-chip);
+	font: 600 10px/1 var(--sans);
+	color: var(--t3);
+	background: var(--fill-2);
+	pointer-events: none;
+}
+
+.ws-badge[data-tone='accent'] {
+	color: var(--accent-ink);
+	background: var(--accent-tint);
+}
+
+.ws-badge[data-tone='warn'] {
+	color: var(--warn-ink);
+	background: var(--warn-tint);
+}
+
+.ws-badge[data-tone='error'] {
+	color: var(--bad-ink);
+	background: var(--bad-tint);
+}
+
+.ws-badge[data-tone='muted'] {
+	color: var(--t3);
+	background: var(--fill-2);
+}
+
+.ws-movehere {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: var(--r-chip);
+	font: 600 10px/1 var(--sans);
+	color: var(--accent-ink);
+	background: var(--accent-tint);
+}
+
+.ws-movehere:hover {
+	background: var(--accent-tint-strong);
+}
+
+.ws-act[data-locked='1'] {
+	color: var(--warn-ink);
+}
+
+.ws-strip {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+	min-height: 3px;
+	margin-left: 9px;
+	padding-left: 6px;
+	border-left: 1px solid var(--l2);
+}
+
+.ws-strip.drop-over {
+	background: var(--accent-tint);
+	border-radius: var(--r-chip);
+	box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
+.ws-tab {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	min-height: 22px;
+	padding: 2px 4px;
+	border-radius: var(--r-chip);
+	color: var(--t2);
+	cursor: pointer;
+	user-select: none;
+}
+
+.ws-tab:hover {
+	background: var(--fill-2);
+	color: var(--t1);
+}
+
+.ws-tab[data-active='1'] {
+	background: var(--fill-3);
+	color: var(--t1);
+}
+
+.ws-tab[data-moving='1'] {
+	box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
+.ws-tab.dragging {
+	opacity: 0.7;
+}
+
+.ws-tab-glyph {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 14px;
+	height: 14px;
+	color: var(--t4);
+	pointer-events: none;
+}
+
+.ws-tab[data-active='1'] .ws-tab-glyph {
+	color: var(--accent);
+}
+
+.ws-tab-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.ws-tag {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	min-width: 14px;
+	height: 16px;
+	padding: 0 2px;
+	border-radius: var(--r-chip);
+	font: 600 10px/1 var(--sans);
+	color: var(--t4);
+	pointer-events: auto;
+}
+
+.ws-tag:hover {
+	background: var(--fill-2);
+}
+
+.ws-tag[data-color='blue'],
+.ws-tag[data-color='purple'],
+.ws-tag[data-color='teal'] {
+	color: var(--accent);
+}
+
+.ws-tag[data-color='green'] {
+	color: var(--ok);
+}
+
+.ws-tag[data-color='yellow'],
+.ws-tag[data-color='orange'] {
+	color: var(--warn);
+}
+
+.ws-tag[data-color='red'] {
+	color: var(--bad);
+}
+
+.ws-tag[data-color='pink'] {
+	color: var(--live);
+}
+
+.ws-cancel {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: var(--r-chip);
+	font: 600 10px/1 var(--sans);
+	color: var(--accent-ink);
+	background: var(--accent-tint);
+}
+
+.ws-parked {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 3px 4px;
+	min-width: 0;
+}
+
+.ws-parked-label {
+	font-size: 10px;
+	line-height: 1.2;
+	color: var(--t3);
+}
+
+.ws-parked-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 3px;
+}
+
+.ws-parked-item {
+	display: inline-flex;
+	align-items: center;
+	max-width: 100%;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: var(--r-chip);
+	font-size: 10px;
+	color: var(--t2);
+	background: var(--fill-2);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ws-parked-item:hover {
+	background: var(--fill-3);
+	color: var(--t1);
+}
+
+.ws-foot {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding-top: 4px;
+	border-top: 1px solid var(--l2);
+}
+
+.ws-new,
+.ws-cancelmove {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 24px;
+	padding: 0 6px;
+	border-radius: var(--r-chip);
+	font: 500 11px/1 var(--sans);
+	color: var(--t2);
+	background: var(--fill-1);
+}
+
+.ws-new:hover {
+	background: var(--fill-2);
+	color: var(--t1);
+}
+
+.ws-cancelmove {
+	color: var(--bad-ink);
+	background: var(--bad-tint);
+}
+
+.ws-cancelmove:hover {
+	background: var(--bad-tint-strong);
+}
