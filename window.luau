@@ -904,6 +904,31 @@ local function update_widget(cx: WindowCx)
 	local rows: { WidgetCardRow } = {}
 	local current_name = if ok_c and cur then cur.name else ""
 	local cur_tabs = 0
+	-- Up to six workspaces fit a segmented tabs row; more fall back to the detail list.
+	if #sessions > 1 and #sessions <= 6 then
+		local btns: { WidgetCardButton } = {}
+		for _, s in sessions do
+			table.insert(btns, {
+				id = "switch-" .. s.id,
+				label = clip(s.name, 20),
+				selected = s.current,
+			})
+		end
+		table.insert(rows, {
+			id = "ws-switch",
+			heading = true,
+			text = "Workspaces",
+			tabs = true,
+			actions = btns,
+		})
+	end
+	local max_tabs = 1
+	for _, s in sessions do
+		local n = session_tab_count(s, 0)
+		if n > max_tabs then
+			max_tabs = n
+		end
+	end
 	for _, s in sessions do
 		local n = session_tab_count(s, if s.current then live else 0)
 		table.insert(parts, s.id .. ":" .. (if s.current then "1" else "0") .. ":" .. (s.locked and "L" or "U") .. ":" .. s.name .. ":" .. n)
@@ -924,6 +949,7 @@ local function update_widget(cx: WindowCx)
 				text = clip(s.name, 160) .. " · " .. n .. (if n == 1 then " tab" else " tabs"),
 				tone = if s.current then "accent" else "muted",
 				actions = actions,
+				meter = n / max_tabs,
 			})
 		end
 	end
@@ -959,11 +985,14 @@ tern.on("widget_action", function(ev: WidgetActionEvent, cx: WindowCx): boolean?
 	if ev.widget ~= WIDGET_ID then
 		return nil
 	end
-	local row = string.match(ev.row, "^ws%-(%d+)$")
-	if not row then
-		return nil
+	-- A click on a segmented tabs button carries its workspace in `act`; detail-row
+	-- actions carry it in `row`.
+	local picked = tonumber(string.match(ev.act or "", "^switch%-(%d+)$"))
+	local id = picked
+	if not id then
+		local row = string.match(ev.row, "^ws%-(%d+)$")
+		id = row and tonumber(row)
 	end
-	local id = tonumber(row)
 	if not id then
 		return nil
 	end
@@ -978,7 +1007,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent, cx: WindowCx): boolean?
 		return nil
 	end
 
-	if ev.act == "switch" or ev.act == "open" then
+	if picked or ev.act == "switch" or ev.act == "open" then
 		cx.sessions:switch(id)
 		last_fp = nil
 		model.invalidate()

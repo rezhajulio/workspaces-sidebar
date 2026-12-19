@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.3.0] - 2026-12-20
+
+### Features
+- **widget**: top-bar Workspaces hover card now shows a segmented tabs row for up to 6 workspaces (current one selected) for one-click switching, and a proportional meter under each workspace row showing its relative tab count (Tern 0.9.61 widget card fields)
+
 ## [0.2.3] - 2026-12-20
 
 ### Bug Fixes

@@ -129,7 +129,7 @@ Settings are persisted across Tern restarts via `tern.kv`:
 | `action_buttons_enabled` | `true` | Show or hide action buttons (+, ✎, 🔒, ✕) |
 | `sidebar_ratio` | dynamic | Divider width ratio, synced across tabs on drag |
 
-The plugin also registers a top-bar **Workspaces** widget (Tern 0.9.35+) showing the current workspace and its tab count; click it to toggle the sidebar, or open its hover card to switch workspace.
+The plugin also registers a top-bar **Workspaces** widget (Tern 0.9.35+) showing the current workspace and its tab count; click it to toggle the sidebar. Its hover card lists every workspace with a tab-count meter and, with up to six workspaces, a segmented tabs row for one-click switching (Tern 0.9.61+).
 
 ## How it works, and what it can't do
 
