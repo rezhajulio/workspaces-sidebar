@@ -12,6 +12,7 @@ local S = {
 	attrs = {} :: { [string]: { [string]: string } },
 	order = {} :: { [string]: string },
 	row_session = {} :: { [string]: number },
+	in_move_mode = nil :: boolean?,
 	model = nil :: any,
 }
 
@@ -383,9 +384,14 @@ local function sync(ui, model: any)
 	S.model = model
 	ensure_fixed(ui)
 	-- Scoped Escape (global tern.bind("esc") is rejected by Tern's preset).
-	ui.shortcut("root", "escape", if model.in_move_mode then "cancel_move" else nil, { label = "Cancel tab move" })
-	if model.in_move_mode then
-		ui.focus("root")
+	-- Register and focus only on mode transitions so polling never yanks focus from buttons.
+	local in_move = model.in_move_mode == true
+	if S.in_move_mode ~= in_move then
+		S.in_move_mode = in_move
+		ui.shortcut("root", "escape", if in_move then "cancel_move" else nil, { label = "Cancel tab move" })
+		if in_move then
+			ui.focus("root")
+		end
 	end
 
 	-- Remove workspace groups whose session vanished.
@@ -519,6 +525,25 @@ local function is_button_key(key: string): boolean
 	return false
 end
 
+local function request_close_ws(ui, sid: number)
+	local s = session_lookup(S.model, sid)
+	if not s or s.locked or #S.model.sessions <= 1 then
+		return
+	end
+	if s.busy > 0 or s.waiting > 0 then
+		ui.confirm("wshead:" .. sid, {
+			title = "Close workspace " .. s.name .. "?",
+			message = "It has busy or waiting work.",
+			confirm = "Close workspace",
+			cancel = "Cancel",
+			destructive = true,
+			default = "cancel",
+		})
+	else
+		action(ui, "wshead:" .. sid, "close_ws:" .. sid)
+	end
+end
+
 local function handle_click(ui, key: string, target: string)
 	-- Clicks on a nested button arrive at the parent row too; let only the button handle it.
 	if target ~= key and is_button_key(target) then
@@ -558,7 +583,7 @@ local function handle_click(ui, key: string, target: string)
 	end
 	sid = key_id(key, "wsdel")
 	if sid then
-		action(ui, key, "close_ws:" .. sid)
+		request_close_ws(ui, sid)
 		return
 	end
 	sid = key_id(key, "wshead")
@@ -673,19 +698,7 @@ local function handle_menu(ui, key: string, value: string)
 		elseif value == "lock" then
 			action(ui, key, "lock_ws:" .. sid)
 		elseif value == "close" then
-			local s = session_lookup(S.model, sid)
-			if s and (s.busy > 0 or s.waiting > 0) then
-				ui.confirm(key, {
-					title = "Close workspace " .. s.name .. "?",
-					message = "It has busy or waiting work.",
-					confirm = "Close workspace",
-					cancel = "Cancel",
-					destructive = true,
-					default = "cancel",
-				})
-			else
-				action(ui, key, "close_ws:" .. sid)
-			end
+			request_close_ws(ui, sid)
 		end
 	end
 end
@@ -753,6 +766,7 @@ return {
 		S.attrs = {}
 		S.order = {}
 		S.row_session = {}
+		S.in_move_mode = nil
 		S.model = nil
 	end,
 }

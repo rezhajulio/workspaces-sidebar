@@ -39,7 +39,7 @@ Each workspace folds with its chevron; clicking the current workspace header als
 
 Tabs can carry color tags. Click the color badge to cycle through Tern's native tab colors: blue, green, yellow, orange, red, purple, teal, pink. Tags persist across restarts.
 
-To move a tab to another workspace, click its `⇥` badge, then click `Move here` on the target header (`Esc` cancels), or run `Workspaces: move tab to workspace...` from the command palette. To reorder inside a workspace, shift-click a tab row to move it up or alt-click to move it down; the palette also has `Workspaces: move active tab up` / `down`.
+To move a tab to another workspace, click its `⇥` badge, then click `Move here` on the target header (`Esc` cancels), or run `Workspaces: move tab to workspace...` from the command palette. To reorder inside a workspace, drag the tab row, or use `Workspaces: move active tab up` / `down` from the palette.
 ### Creating and closing
 
 The `+` on a workspace header opens a new tab in that workspace's directory. `+ Workspace` at the bottom creates a session named after your current folder and opens it there. If the name is taken, it dedups.

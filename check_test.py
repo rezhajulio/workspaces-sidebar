@@ -216,4 +216,10 @@ assert "attn_seeded" in win_source, "missing notification seed on first poll"
 assert "sorted_tabs" in win_source, "snapshot tabs must be sorted by position"
 assert "name_tab(new_tab, src_name)" in win_source, "move must carry tab name"
 assert "color_tab(new_tab, src_color)" in win_source, "move must carry tab color"
+# Re-review fixes (0.4.2)
+assert "mount_healthy_ticks" in win_source, "mount failure count must reset only after healthy ticks"
+assert "pairs(wait_by_session)" in win_source, "widget pill must include global attention counts"
+assert "request_close_ws(ui, sid)" in ui_source, "inline close must share confirm helper"
+assert "S.in_move_mode" in ui_source, "Escape/focus must react only to move-mode transitions"
+assert "shift-click a tab row" not in (base_dir / "README.md").read_text(), "stale README reorder text"
 print("ok")

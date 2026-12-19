@@ -14,6 +14,9 @@ local SLOT = "sidebar.panel"
 local HOME = tern.getenv("HOME") or ""
 local mounted = false
 local last_fp: string?
+local mount_fail_count = 0
+local mount_healthy_ticks = 0
+local MAX_MOUNT_FAILURES = 3
 local last_mount_error: string?
 
 -- Forward declaration; assigned after the workspace/tab helpers below.
@@ -215,6 +218,8 @@ local function build_snapshot(cx: WindowCx): (any, string)
 end
 
 local function mount_event(ev: any, cx: WindowCx?)
+	mount_fail_count = 0
+	mount_healthy_ticks = 0
 	if not handle_action or not cx then
 		return
 	end
@@ -228,8 +233,6 @@ local function mount_event(ev: any, cx: WindowCx?)
 end
 
 local refresh_scheduled = false
-local mount_fail_count = 0
-local MAX_MOUNT_FAILURES = 3
 
 local function sync_mount(cx: WindowCx)
 	if tern.kv.get("pinned") == false then
@@ -259,6 +262,7 @@ local function sync_mount(cx: WindowCx)
 				closed = function(reason, cerr, _ecx)
 					mounted = false
 					last_fp = nil
+					mount_healthy_ticks = 0
 					if reason == "failed" then
 						mount_fail_count += 1
 						tern.log.warn("workspaces-sidebar: mount failed", tostring(cerr))
@@ -268,7 +272,7 @@ local function sync_mount(cx: WindowCx)
 		end)
 		if ok then
 			mounted = true
-			mount_fail_count = 0
+			mount_healthy_ticks = 0
 			last_fp = fp
 			last_mount_error = nil
 		else
@@ -286,6 +290,8 @@ local function sync_mount(cx: WindowCx)
 		local ok, err = pcall(tern.ui.update, MOUNT_ID, snapshot)
 		if ok then
 			last_fp = fp
+			mount_fail_count = 0
+			mount_healthy_ticks = 0
 		else
 			local msg = tostring(err)
 			if msg ~= last_mount_error then
@@ -295,6 +301,14 @@ local function sync_mount(cx: WindowCx)
 			-- The mount may have been dropped (e.g. another window event); retry next pass.
 			mounted = false
 			last_fp = nil
+			mount_healthy_ticks = 0
+		end
+	else
+		-- Async bundle faults after a synchronous mount success are only proven healthy
+		-- after the mount survives several poll cycles without closing.
+		mount_healthy_ticks += 1
+		if mount_healthy_ticks >= 4 then
+			mount_fail_count = 0
 		end
 	end
 end
@@ -632,9 +646,10 @@ tern.command({
 		else
 			tern.kv.set("pinned", true)
 			last_fp = nil
+			mount_fail_count = 0
+			mount_healthy_ticks = 0
 			model.invalidate()
 			ensure_pinned(cx)
-			refresh(cx)
 		end
 	end,
 })
@@ -1028,22 +1043,20 @@ handle_action = function(cx: WindowCx, act: string): boolean?
 		return true
 	elseif kind == "close_tab" and nums[1] then
 		local tab_id = nums[1]
-		local tab_count = 0
-		for _, t in cx.session:tabs() do
-			if t.session == 0 then
-				-- placeholder
-			end
-		end
+		local tabs = cx.session:tabs()
 		local target_session: number? = nil
-		local count_in_session = 0
-		for _, t in cx.session:tabs() do
+		for _, t in tabs do
 			if t.id == tab_id then
 				target_session = t.session
+				break
 			end
 		end
-		for _, t in cx.session:tabs() do
-			if t.session == target_session then
-				count_in_session += 1
+		local count_in_session = 0
+		if target_session then
+			for _, t in tabs do
+				if t.session == target_session then
+					count_in_session += 1
+				end
 			end
 		end
 		if count_in_session > 1 then
@@ -1393,11 +1406,14 @@ local function update_widget(cx: WindowCx)
 			end
 		end
 	end
-	local cur_wait = if cur_id then wait_by_session[cur_id] or 0 else 0
-	local cur_alert = if cur_id then alert_by_session[cur_id] or 0 else 0
-	local attn_total = cur_wait + cur_alert
-	local attn_wait = cur_wait
-	local attn_alert = cur_alert
+	local attn_wait = 0
+	for _, n in pairs(wait_by_session) do
+		attn_wait += n
+	end
+	local attn_alert = 0
+	for _, n in pairs(alert_by_session) do
+		attn_alert += n
+	end
 	local attn_total = attn_wait + attn_alert
 	local ok_h, hosts = pcall(function() return cx.hosts:list() end)
 	local host_line = ""

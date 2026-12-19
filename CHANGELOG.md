@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.4.2] - 2026-12-20
+### Bug Fixes (re-review of 0.4.1)
+- **window**: async mount faults now hit the backoff cap — failure count resets only after a healthy update, mount event, sustained ticks, or manual re-enable (no 4 Hz remount loop)
+- **window**: widget pill shows global waiting/alert attention again while hover-card rows keep per-workspace counts; removed duplicate shadowed `attn_total`
+- **window**: `close_tab` handler uses one tabs snapshot and drops the dead loop; toggle no longer calls `ensure_pinned` + `refresh` back-to-back
+- **ui**: inline `✕` workspace close shares `request_close_ws` with the context menu, so busy/waiting workspaces confirm before closing
+- **ui**: Escape shortcut registration and root focus fire only on `in_move_mode` transitions, not every poll
+- **docs**: README reorder instructions now match drag + palette behavior
 ## [0.4.1] - 2026-12-20
 
 ### Bug Fixes (review of 0.4.0)
