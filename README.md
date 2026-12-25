@@ -1,5 +1,8 @@
 # workspaces-sidebar
 
+> [!IMPORTANT]
+> **This project is archived and no longer maintained.** [Tern](https://stencil.so/tern) now includes a built-in native sidebar, so this plugin is no longer needed. The repository is kept as-is for historical reference.
+
 A pinned workspaces sidebar for [Tern](https://stencil.so/tern), Stencil's Rust-native neoterminal. Every session is a workspace, every tab is a row in a tree, and everything that needs your attention has a badge.
 
 If you keep several agents and long-running commands going across sessions, you know the problem. You can't see which tab is waiting on you without cycling through all of them. This plugin fixes that.

@@ -2,7 +2,7 @@ schema = 1
 id = "workspaces-sidebar"
 name = "Workspaces Sidebar"
 version = "0.4.2"
-description = "Sidebar listing sessions (workspaces) and their tabs; click to switch."
+description = "[Archived] Sidebar listing sessions (workspaces) and their tabs; superseded by Tern's native sidebar."
 icon = "sidebar"
 window = "window.luau"
 
